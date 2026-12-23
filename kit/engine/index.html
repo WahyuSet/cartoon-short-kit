@@ -1,0 +1,7 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style></head>
+<body><canvas id="c" width="1080" height="1920"></canvas>
+<script>
+window.addEventListener('error', e => { window.err = String(e.message || e.error || e); console.log('ERR ' + window.err); });
+window.addEventListener('unhandledrejection', e => { window.err = String(e.reason?.stack || e.reason || e); console.log('ERR ' + window.err); });
+</script>
+<script type="module" src="core.js"></script></body></html>

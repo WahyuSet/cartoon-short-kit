@@ -1,0 +1,148 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 1080px; height: 1920px;
+    overflow: hidden;
+    background: transparent;
+  }
+  #root {
+    position: relative;
+    width: 1080px; height: 1920px;
+    overflow: hidden;
+    background: transparent;
+  }
+  #bg {
+    position: absolute;
+    inset: 0;
+    width: 1080px; height: 1920px;
+    object-fit: cover;
+    display: none;
+  }
+  #wm {
+    position: absolute;
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-shadow: 0 2px 6px rgba(20, 12, 24, 0.55);
+    pointer-events: none;
+    user-select: none;
+    display: none;
+  }
+  #sub-wrap {
+    position: absolute;
+    left: 0; right: 0;
+    bottom: 470px;
+    padding-left: 90px;
+    padding-right: 190px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    pointer-events: none;
+  }
+  #sub {
+    max-width: 800px;
+    text-align: center;
+    font-weight: 900;
+    line-height: 1.18;
+    letter-spacing: 0.01em;
+    paint-order: stroke fill;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: 14px;
+    row-gap: 6px;
+    transform-origin: center center;
+  }
+  #sub span {
+    display: inline-block;
+    transform-origin: center bottom;
+  }
+</style>
+</head>
+<body>
+<div id="root">
+  <img id="bg" alt="" />
+  <div id="wm"></div>
+  <div id="sub-wrap"><div id="sub"></div></div>
+</div>
+<script>
+  let CFG = null;
+  const bgEl = document.getElementById('bg');
+  const wmEl = document.getElementById('wm');
+  const subWrapEl = document.getElementById('sub-wrap');
+  const subEl = document.getElementById('sub');
+
+  window.initOverlay = (cfg) => {
+    CFG = cfg;
+    const isPunchPop = cfg.subtitleStyle === 'punch-pop';
+    const isPunch = cfg.subtitleStyle === 'punch-1-3';
+    const fontSize = isPunch ? 68 : isPunchPop ? 66 : 56;
+    const strokePx = isPunchPop ? 13 : isPunch ? 12 : 10;
+
+    // Lower-middle focal zone (~63% height) for punch-pop while clearing Shorts bottom/right UI
+    subWrapEl.style.bottom = isPunchPop ? '640px' : '470px';
+    subWrapEl.style.paddingRight = isPunchPop ? '170px' : '190px';
+
+    subEl.style.fontFamily = cfg.fontFamily;
+    subEl.style.fontSize = fontSize + 'px';
+    subEl.style.color = cfg.textColor;
+    subEl.style.webkitTextStroke = `${strokePx}px ${cfg.inkColor}`;
+    subEl.style.textShadow = isPunchPop
+      ? `0 5px 0 ${cfg.inkColor}, 0 8px 18px rgba(20, 12, 24, 0.52)`
+      : `0 6px 0 ${cfg.inkColor}, 0 10px 22px rgba(20, 12, 24, 0.58)`;
+
+    if (cfg.showWatermark && cfg.watermarkText) {
+      const isCenter = cfg.watermarkPosition === 'top-center';
+      wmEl.textContent = cfg.watermarkText;
+      wmEl.style.fontFamily = cfg.fontFamily;
+      wmEl.style.color = cfg.textColor;
+      wmEl.style.opacity = String(cfg.watermarkOpacity ?? 0.52);
+      wmEl.style.top = (isCenter ? 205 : 210) + 'px';
+      wmEl.style.left = (isCenter ? 0 : 56) + 'px';
+      wmEl.style.right = isCenter ? '0px' : 'auto';
+      wmEl.style.textAlign = isCenter ? 'center' : 'left';
+      wmEl.style.display = 'block';
+    } else {
+      wmEl.style.display = 'none';
+    }
+  };
+
+  window.setOverlayState = async (state, bgUrl) => {
+    if (bgUrl) {
+      await new Promise((resolve, reject) => {
+        bgEl.onload = resolve;
+        bgEl.onerror = reject;
+        bgEl.src = bgUrl;
+      });
+      bgEl.style.display = 'block';
+    } else {
+      bgEl.style.display = 'none';
+    }
+
+    subEl.innerHTML = '';
+    subEl.style.transform = '';
+    if (!CFG || !CFG.showSubtitles || !state || !state.chunk) return;
+    const isPunchPop = CFG.subtitleStyle === 'punch-pop';
+    const isPunch = CFG.subtitleStyle === 'punch-1-3' || isPunchPop;
+    if (isPunchPop && state.popScale && state.popScale !== 1) {
+      subEl.style.transform = `scale(${state.popScale})`;
+    }
+    state.chunk.tokens.forEach((tok, idx) => {
+      const sp = document.createElement('span');
+      sp.textContent = tok.t;
+      const isActive = !isPunch && idx === state.activeIdx;
+      sp.style.color = isActive ? CFG.accentColor : CFG.textColor;
+      if (isActive && state.popScale && state.popScale !== 1) {
+        sp.style.transform = `scale(${state.popScale})`;
+      }
+      subEl.appendChild(sp);
+    });
+  };
+</script>
+</body>
+</html>

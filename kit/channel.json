@@ -1,0 +1,10 @@
+{
+  "watermarkText": "",
+  "watermarkPosition": "top-left",
+  "watermarkOpacity": 0.52,
+  "subtitleStyle": "active-baris",
+  "accentColor": "#ffe047",
+  "inkColor": "#1f1424",
+  "textColor": "#ffffff",
+  "fontFamily": "\"Montserrat\", \"Segoe UI Black\", \"Arial Black\", \"Trebuchet MS\", sans-serif"
+}

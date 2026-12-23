@@ -1,0 +1,176 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { registerHooks } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+const rootDir = path.resolve(import.meta.dirname, '..');
+const threeUrl = pathToFileURL(path.join(rootDir, 'kit', 'vendor', 'three.module.js')).href;
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === './lib/three.module.js') return { url: threeUrl, shortCircuit: true };
+    return nextResolve(specifier, context);
+  },
+});
+
+const THREE = await import(threeUrl);
+const { Actor3D, Actor3DPool, ARM_POSES, HAIR_STYLES, isHairStyle, blendArm, buildHat3D, buildProp3D } = await import('../kit/engine/actor3d.js');
+const { M } = await import('../kit/engine/motion.js');
+const { NOINK } = await import('../kit/engine/ink.js');
+
+const countMeshes = (obj) => {
+  let n = 0;
+  obj.traverse((o) => { if (o.isMesh) n++; });
+  return n;
+};
+
+test('Actor3D builds valid 3D mesh hierarchy (noodle default + tube option + Mode B always-on outline)', () => {
+  const actor = new Actor3D({
+    jacket: '#2c7050', vest: '#204f38', shirt: '#ffffff', tie: '#d44c2a',
+    hat: 'bowler', hatCol: '#2e2420', hatBand: '#e6b13e', beard: '#554433', cape: '#992222',
+  }, { renderMode: 'D' });
+
+  assert.equal(actor.limbStyle, 'noodle');
+  assert.ok(countMeshes(actor.root) >= 12, 'expected head, torso, noodle limbs, feet, hat, beard, cape meshes');
+  // Head, torso, hat stay on Layer 0 for InkPass silhouette; dark ink noodle limbs sit on NOINK to stay crisp & thin
+  assert.equal(actor.headMesh.layers.isEnabled(0), true);
+  assert.equal(actor.torsoMesh.layers.isEnabled(0), true);
+  assert.equal(actor.armL.tubeMesh.layers.isEnabled(NOINK), true);
+  assert.equal(actor.legL.tubeMesh.layers.isEnabled(NOINK), true);
+  assert.equal(actor.headMesh.castShadow, true);
+  assert.equal(actor.armL.tubeMesh.castShadow, true);
+
+  // Verify realistic standing height (~1.5 - 2.2 m)
+  const box = new THREE.Box3().setFromObject(actor.root);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  assert.ok(size.y > 1.5 && size.y < 2.2, `unexpected 3D actor height: ${size.y}`);
+  actor.dispose();
+
+  // Mode B automatically attaches uniform BackSide outline shells to head, torso, and hat
+  const modeB = new Actor3D({ jacket: '#faf8f4', hat: 'tophat' }, { renderMode: 'B' });
+  assert.ok(modeB.headMesh.children.length >= 1, 'Mode B head must have BackSide outline shell');
+  assert.ok(modeB.torsoMesh.children.length >= 1, 'Mode B torso must have BackSide outline shell');
+  modeB.dispose();
+
+  // Classic sleeved tube limbStyle remains supported
+  const tube = new Actor3D({ jacket: '#335588', hat: 'fedora', limbStyle: 'tube' }, { renderMode: 'A' });
+  assert.equal(tube.armL.tubeMesh, null);
+  assert.ok(countMeshes(tube.root) >= 16);
+  tube.dispose();
+});
+
+test('all 23 ArmPose presets, blendArm(), and custom 3D arm arrays apply cleanly with finite rotations', () => {
+  const actor = new Actor3D({ jacket: '#335588', hat: 'fedora' }, { renderMode: 'A' });
+  const poses = Object.keys(ARM_POSES);
+  assert.equal(poses.length, 23);
+  for (const pose of poses) {
+    actor.applyState({ x: 1, y: 0, z: -2, yaw: 0.7, armL: pose, armR: pose, wave: 1.5 });
+    for (const arm of [actor.armL, actor.armR]) {
+      for (const axis of ['x', 'y', 'z']) {
+        assert.ok(Number.isFinite(arm.shoulder.rotation[axis]), `non-finite shoulder.${axis} for ${pose}`);
+        assert.ok(Number.isFinite(arm.elbow.rotation[axis]), `non-finite elbow.${axis} for ${pose}`);
+      }
+    }
+    if (pose === 'none') assert.equal(actor.armL.shoulder.visible, false);
+    else assert.equal(actor.armL.shoulder.visible, true);
+  }
+  const mid = blendArm('hang', 'up', 0.5);
+  assert.ok(mid[0] > ARM_POSES.hang.sp && mid[0] < ARM_POSES.up.sp);
+  const over = blendArm('hang', 'up', 0.6, M.back);
+  assert.ok(over[0] > ARM_POSES.up.sp, 'M.back easing should overshoot target arm pitch');
+
+  actor.applyState({ armL: [1.1, 0.4, -0.2, 0.9, -0.5], armR: mid });
+  assert.ok(Math.abs(actor.armL.shoulder.rotation.x + 1.1) < 1e-6);
+  assert.ok(Math.abs(actor.armL.elbow.rotation.z - 0.5) < 1e-6);
+  actor.dispose();
+});
+
+test('all 3D hats, 11 hair styles (flush painted + 3D accents), and 12 built-in 3D props construct cleanly', () => {
+  const hats = ['fedora', 'bowler', 'flatcap', 'cap', 'tophat', 'shako', 'shako_tall', 'beret', 'bonnet', 'helmet', 'crown'];
+  const flushOnlyHair = new Set(['hair', 'hair_bowl', 'hair_sidepart']);
+  assert.equal(HAIR_STYLES.length, 11);
+  for (const hStyle of HAIR_STYLES) assert.equal(isHairStyle(hStyle), true);
+  assert.equal(isHairStyle('fedora'), false);
+  for (const hat of hats) {
+    const h = buildHat3D({ hat, hatCol: '#443322', cap: '#cc3333', hair: '#332211' }, 'D', 0.3);
+    assert.ok(h && countMeshes(h) >= 1, `hat '${hat}' produced no meshes`);
+  }
+  for (const hStyle of HAIR_STYLES) {
+    const h = buildHat3D({ hat: hStyle, hair: '#4d3826' }, 'D', 0.3);
+    if (flushOnlyHair.has(hStyle)) assert.equal(h, null, `flush hair '${hStyle}' should paint directly on headTex with no protruding helmet`);
+    else assert.ok(h && countMeshes(h) >= 1, `3D accent hair '${hStyle}' produced no meshes`);
+  }
+  // hair_balding_white defaults to crisp silver-white when outfit.hair is omitted
+  const whiteBald = buildHat3D({ hat: 'hair_balding_white' }, 'A', 0.3);
+  let whiteMesh = null;
+  whiteBald.traverse((o) => { if (o.isMesh && !whiteMesh) whiteMesh = o; });
+  assert.ok(whiteMesh && whiteMesh.material.color.getHexString() === 'e6e8ec', 'hair_balding_white should default to #e6e8ec');
+  // Mode B outline shells attach cleanly to multi-part hair models, and hatPop does not detach hair from scalp
+  const mulletB = new Actor3D({ jacket: '#3b4a66', hat: 'hair_mullet', hair: '#4a2e1d' }, { renderMode: 'B' });
+  assert.ok(countMeshes(mulletB.hatGroup) >= 10, 'Mode B mullet should include hair meshes + BackSide outline shells');
+  const mulletBaseY = mulletB.hatGroup.position.y;
+  mulletB.applyState({ hatPop: 0.16, hatTilt: 0.2 });
+  assert.equal(mulletB.hatGroup.position.y, mulletBaseY, 'hatPop must not detach hair from head');
+  mulletB.dispose();
+
+  const props = ['shovel', 'pickaxe', 'broken_pickaxe', 'coin', 'goldnugget', 'moneybag', 'lantern', 'sword', 'rifle', 'hammer', 'cup', 'book'];
+  for (const prop of props) {
+    const p = buildProp3D(prop, 'D');
+    assert.ok(p && countMeshes(p) >= 1, `prop '${prop}' produced no meshes`);
+  }
+});
+
+test('active stances, squash/stretch, hatPop, shrug, jumpY, and extended faceKey work cleanly', () => {
+  const actor = new Actor3D({ jacket: '#d9382e', hat: 'crown' }, { renderMode: 'A' });
+  const baseHatY = actor.hatGroup.position.y;
+  const baseShY = actor.armL.shoulder.position.y;
+
+  actor.applyState({
+    y: 0, jumpY: 0.15, bob: 0.04,
+    stance: 'lungeR',
+    squash: 0.2, headSquash: -0.15,
+    hatPop: 0.12, hatTilt: 0.18,
+    shrugL: 0.05, shrugR: 0.08,
+    expr: 'panic', look: 0.5, lookY: -0.4, pupilScale: 0.7, mouthOpen: 0.8, browL: -3, browR: [2, -2], sweat: 3,
+  });
+  assert.ok(Math.abs(actor.root.position.y - 0.15) < 1e-6);
+  assert.ok(actor.legR.hip.rotation.x < -0.5 && actor.legR.knee.rotation.x > 0.6, 'lungeR should bend front right leg');
+  assert.ok(actor.bodyPivot.scale.y < 1 && actor.bodyPivot.scale.x > 1, 'positive squash flattens Y and widens X/Z');
+  assert.ok(actor.headPivot.scale.y > 1 && actor.headPivot.scale.x < 1, 'negative headSquash stretches Y');
+  assert.ok(Math.abs(actor.hatGroup.position.y - (baseHatY + 0.12)) < 1e-6);
+  assert.ok(Math.abs(actor.hatGroup.rotation.z - 0.18) < 1e-6);
+  assert.ok(Math.abs(actor.armL.shoulder.position.y - (baseShY + 0.05)) < 1e-6);
+  assert.ok(Math.abs(actor.armR.shoulder.position.y - (baseShY + 0.08)) < 1e-6);
+
+  const key1 = actor.faceKey;
+  actor.applyState({ expr: 'panic', look: 0.5, lookY: 0.4, mouthOpen: 0.2, browL: 2, sweat: 1 });
+  assert.notEqual(actor.faceKey, key1, 'changing lookY/mouthOpen/brow/sweat must invalidate faceKey');
+
+  for (const stance of ['normal', 'wide', 'lungeL', 'lungeR', 'cower', 'jump']) {
+    actor.applyState({ stance });
+    assert.ok(Number.isFinite(actor.legL.hip.rotation.x) && Number.isFinite(actor.bodyPivot.position.y));
+  }
+  actor.dispose();
+});
+
+test('Actor3DPool reuses rig instances by id and animates walk & sit states', () => {
+  const scene = new THREE.Scene();
+  const pool = new Actor3DPool(scene, { renderMode: 'D' });
+  const outfit = { jacket: '#577894', hat: 'flatcap', build: 'adult' };
+
+  pool.beginFrame();
+  const r1 = pool.update({ id: 'miner', x: 0, y: 0, z: 0, outfit, mode: 'march', walkPhase: 0.25, propR: 'pickaxe' });
+  assert.ok(r1.legL.hip.rotation.x < -0.1, 'walking phase 0.25 should swing left leg forward');
+  assert.ok(r1.armR.propObj !== null, 'propR pickaxe should be attached to right handSocket');
+
+  pool.beginFrame();
+  const r2 = pool.update({ id: 'miner', x: 2, y: 0, z: -1, outfit, mode: 'sit', propR: 'shovel' });
+  assert.equal(r1, r2, 'pool must reuse existing Actor3D instance for same id & outfit');
+  assert.ok(r2.legL.hip.rotation.x < -1.4 && r2.legL.knee.rotation.x > 1.3, 'sit mode should bend hips and knees');
+  assert.equal(pool.actors.size, 1);
+
+  pool.dispose();
+  assert.equal(pool.actors.size, 0);
+});

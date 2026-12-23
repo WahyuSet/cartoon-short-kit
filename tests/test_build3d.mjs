@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { registerHooks } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+const rootDir = path.resolve(import.meta.dirname, '..');
+const threeUrl = pathToFileURL(path.join(rootDir, 'kit', 'vendor', 'three.module.js')).href;
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === './lib/three.module.js') return { url: threeUrl, shortCircuit: true };
+    return nextResolve(specifier, context);
+  },
+});
+
+const THREE = await import(threeUrl);
+const { bevelBox, cliffRock3D, pineTree3D, leafyTree3D, building3D } = await import('../kit/engine/build.js');
+
+const assertFiniteGeo = (geo, label) => {
+  assert.ok(geo && geo.attributes.position && geo.attributes.position.count > 0, `${label}: empty geometry`);
+  assert.ok(geo.attributes.normal && geo.attributes.uv, `${label}: missing normal or uv`);
+  const p = geo.attributes.position.array;
+  for (let i = 0; i < p.length; i++) assert.ok(Number.isFinite(p[i]), `${label}: NaN/Inf position`);
+};
+
+test('bevelBox creates valid beveled geometry with finite UVs and exact approximate bounds', () => {
+  const g = bevelBox(2.0, 1.0, 0.8, 0.05, 2);
+  assertFiniteGeo(g, 'bevelBox');
+  g.computeBoundingBox();
+  const sz = new THREE.Vector3();
+  g.boundingBox.getSize(sz);
+  assert.ok(Math.abs(sz.x - 2.0) < 0.05 && Math.abs(sz.y - 1.0) < 0.05 && Math.abs(sz.z - 0.8) < 0.05);
+});
+
+test('cliffRock3D produces deterministic sculpted rock geometry (cliff & boulder)', () => {
+  const g1 = cliffRock3D(8, 6, 4, { seed: 42 });
+  const g2 = cliffRock3D(8, 6, 4, { seed: 42 });
+  assertFiniteGeo(g1, 'cliffRock3D(cliff)');
+  assert.deepEqual(Array.from(g1.attributes.position.array), Array.from(g2.attributes.position.array));
+
+  const b = cliffRock3D(1.5, 1.1, 1.3, { seed: 9, boulder: true });
+  assertFiniteGeo(b, 'cliffRock3D(boulder)');
+});
+
+test('pineTree3D and leafyTree3D construct multi-part organic 3D tree groups grounded at y=0', () => {
+  const pine = pineTree3D({ height: 6.5, radius: 1.7, seed: 3 });
+  const leafy = leafyTree3D({ height: 5.5, radius: 1.8, seed: 5 });
+  for (const [name, tree] of [['pineTree3D', pine], ['leafyTree3D', leafy]]) {
+    let meshes = 0;
+    tree.traverse((o) => {
+      if (o.isMesh) {
+        meshes++;
+        assertFiniteGeo(o.geometry, `${name}[${meshes}]`);
+        assert.equal(o.castShadow, true);
+      }
+    });
+    assert.ok(meshes >= 6, `${name}: expected multi-tier organic meshes, got ${meshes}`);
+    const box = new THREE.Box3().setFromObject(tree);
+    assert.ok(box.min.y >= -0.25 && box.min.y <= 0.1, `${name}: should be grounded near y=0 (got ${box.min.y})`);
+    assert.ok(box.max.y > 4.5, `${name}: height too small (${box.max.y})`);
+  }
+});
+
+test('building3D builds stepped plinth, 3D windows/shutters, doorway, gabled overhang roof, and chimney', () => {
+  const b = building3D({ w: 5.4, h: 4.6, d: 4.6, floors: 2, cols: 2, litWindows: true, door: true, chimney: true });
+  let meshes = 0;
+  b.traverse((o) => {
+    if (o.isMesh) {
+      meshes++;
+      assertFiniteGeo(o.geometry, `building3D[${meshes}]`);
+    }
+  });
+  // Plinth + wall + 4 corner posts + 2 belt beams + >=5 windows*8 parts + door + roof + rafters + chimney
+  assert.ok(meshes >= 55, `expected richly detailed 3D building (>55 sub-meshes), got ${meshes}`);
+  const box = new THREE.Box3().setFromObject(b);
+  assert.ok(Math.abs(box.min.y) < 0.05, `building3D should sit flush at y=0, got ${box.min.y}`);
+  assert.ok(box.max.y > 6.5, `building3D roof+chimney height expected > 6.5m, got ${box.max.y}`);
+});

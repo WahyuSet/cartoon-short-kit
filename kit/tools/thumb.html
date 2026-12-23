@@ -1,0 +1,123 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 1080px; height: 1920px;
+    overflow: hidden;
+    background: #1f1424;
+  }
+  #root {
+    position: relative;
+    width: 1080px; height: 1920px;
+    overflow: hidden;
+    background: #1f1424;
+  }
+  #bg {
+    position: absolute;
+    inset: 0;
+    width: 1080px; height: 1920px;
+    object-fit: cover;
+  }
+  #scrim {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 38%;
+    background: linear-gradient(to bottom, rgba(20, 12, 24, 0.74) 0%, rgba(20, 12, 24, 0.36) 62%, rgba(20, 12, 24, 0) 100%);
+    pointer-events: none;
+  }
+  #head {
+    position: absolute;
+    top: 118px; left: 44px; right: 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    pointer-events: none;
+  }
+  #badge {
+    font-size: 28px;
+    font-weight: 900;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    background: rgba(31, 20, 36, 0.86);
+    border-radius: 12px;
+    padding: 6px 22px;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+    display: none;
+  }
+  #lines {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    text-align: center;
+  }
+  .line {
+    font-weight: 900;
+    line-height: 1.06;
+    white-space: nowrap;
+    text-transform: uppercase;
+    paint-order: stroke fill;
+  }
+</style>
+</head>
+<body>
+<div id="root">
+  <img id="bg" alt="" />
+  <div id="scrim"></div>
+  <div id="head">
+    <div id="badge"></div>
+    <div id="lines"></div>
+  </div>
+</div>
+<script>
+  window.renderThumb = async (cfg) => {
+    const bg = document.getElementById('bg');
+    if (cfg.bgUrl) {
+      await new Promise((resolve, reject) => {
+        bg.onload = resolve;
+        bg.onerror = reject;
+        bg.src = cfg.bgUrl;
+      });
+    }
+    const badge = document.getElementById('badge');
+    if (cfg.badge) {
+      badge.textContent = cfg.badge;
+      badge.style.fontFamily = cfg.fontFamily;
+      badge.style.color = cfg.accentColor;
+      badge.style.border = `4px solid ${cfg.accentColor}`;
+      badge.style.display = 'block';
+    } else {
+      badge.style.display = 'none';
+    }
+
+    const linesEl = document.getElementById('lines');
+    linesEl.innerHTML = '';
+    (cfg.titleLines || []).slice(0, 2).forEach((line, i) => {
+      const isAccent = i + 1 === (cfg.accentLine ?? 2);
+      const fs =
+        line.length > 16
+          ? Math.max(58, Math.floor(1300 / line.length))
+          : line.length > 13
+            ? 82
+            : line.length > 10
+              ? 92
+              : 104;
+      const div = document.createElement('div');
+      div.className = 'line';
+      div.textContent = line;
+      div.style.fontFamily = cfg.fontFamily;
+      div.style.fontSize = fs + 'px';
+      div.style.color = isAccent ? cfg.accentColor : cfg.textColor;
+      div.style.webkitTextStroke = `12px ${cfg.inkColor}`;
+      div.style.textShadow = `0 9px 0 ${cfg.inkColor}, 0 16px 30px rgba(0, 0, 0, 0.65)`;
+      linesEl.appendChild(div);
+    });
+  };
+</script>
+</body>
+</html>

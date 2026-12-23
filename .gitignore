@@ -1,0 +1,28 @@
+# Rendered short projects (large frames, audio stems, and MP4 outputs)
+shorts/
+
+# Dependencies & caches
+node_modules/
+__pycache__/
+*.py[cod]
+_cache/
+.kitroot
+
+# Rendered media & temporary artifacts (if created outside shorts/)
+frames/
+stills/
+out/
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.npy
+
+# Keep shared CC0 SFX library tracked inside kit/vendor/sfx/
+!kit/vendor/sfx/**
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
