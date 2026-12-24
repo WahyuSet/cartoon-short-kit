@@ -583,3 +583,201 @@ export const scatterTufts3D = (tex, placements = [], opts = {}) => {
     parent: opts.parent ?? null,
   });
 };
+
+// ---------- Precision Spatial Anchors, Surface Grounding, Hand-Follow & Clearance ----------
+const _spBox = new THREE.Box3();
+const _spBox2 = new THREE.Box3();
+const _spVec = new THREE.Vector3();
+const _spVec2 = new THREE.Vector3();
+
+/** Attach a named local grip/socket anchor onto any 3D prop/group (moves & rotates with parent automatically). */
+export const addAnchor = (parent, name, localPos = [0, 0, 0]) => {
+  const a = new THREE.Object3D();
+  a.name = name || 'anchor';
+  a.position.set(localPos[0] || 0, localPos[1] || 0, localPos[2] || 0);
+  parent.add(a);
+  if (!parent.userData.anchors) parent.userData.anchors = Object.create(null);
+  parent.userData.anchors[a.name] = a;
+  return a;
+};
+
+/** Resolve exact world [x, y, z] of an anchor Object3D, named child anchor, or local offset [lx, ly, lz] on obj. */
+export const anchorWorld = (obj, nameOrLocal = null) => {
+  if (!obj) return [0, 0, 0];
+  let target = obj;
+  if (typeof nameOrLocal === 'string') {
+    target = obj.userData?.anchors?.[nameOrLocal] || obj.getObjectByName(nameOrLocal);
+    if (!target) {
+      obj.updateWorldMatrix(true, false);
+      obj.getWorldPosition(_spVec);
+      return [_spVec.x, _spVec.y, _spVec.z];
+    }
+  } else if (Array.isArray(nameOrLocal)) {
+    obj.updateWorldMatrix(true, false);
+    _spVec.set(nameOrLocal[0] || 0, nameOrLocal[1] || 0, nameOrLocal[2] || 0);
+    obj.localToWorld(_spVec);
+    return [_spVec.x, _spVec.y, _spVec.z];
+  }
+  target.updateWorldMatrix(true, false);
+  target.getWorldPosition(_spVec);
+  return [_spVec.x, _spVec.y, _spVec.z];
+};
+
+/** Ground obj flush on top of a surface Object3D (Box3.max.y) or world height y (zero floating or table-clipping).
+ *  Works accurately even when obj lives inside an offset/scaled parent group (e.g., Zone B/C). */
+export const placeOn = (obj, surfaceOrY = 0, x = null, z = null, opts = {}) => {
+  if (!obj) return 0;
+  if (x != null) obj.position.x = x;
+  if (z != null) obj.position.z = z;
+  let targetY = typeof surfaceOrY === 'number' ? surfaceOrY : 0;
+  if (surfaceOrY && surfaceOrY.isObject3D) {
+    surfaceOrY.updateWorldMatrix(true, true);
+    _spBox2.setFromObject(surfaceOrY);
+    if (!_spBox2.isEmpty()) targetY = _spBox2.max.y;
+  }
+  targetY += opts.yOffset || 0;
+  obj.updateWorldMatrix(true, true);
+  _spBox.setFromObject(obj);
+  if (_spBox.isEmpty()) {
+    obj.position.y = targetY;
+    return targetY;
+  }
+  const dy = targetY - _spBox.min.y;
+  if (obj.parent) {
+    obj.getWorldPosition(_spVec);
+    _spVec.y += dy;
+    obj.parent.updateWorldMatrix(true, false);
+    obj.parent.worldToLocal(_spVec);
+    obj.position.y = _spVec.y;
+  } else {
+    obj.position.y += dy;
+  }
+  obj.updateWorldMatrix(true, false);
+  return targetY;
+};
+
+/** Lock a world prop directly onto an actor's post-IK hand world position [x,y,z] (or {pos, quat}) for clean hand-offs. */
+export const followHand = (obj, handPosOrTf, opts = {}) => {
+  if (!obj || !handPosOrTf) return;
+  const pos = Array.isArray(handPosOrTf) ? handPosOrTf : handPosOrTf.pos;
+  if (!pos) return;
+  const off = opts.offset || [0, 0, 0];
+  _spVec.set(pos[0] + (off[0] || 0), pos[1] + (off[1] || 0), pos[2] + (off[2] || 0));
+  if (obj.parent) {
+    obj.parent.updateWorldMatrix(true, false);
+    obj.parent.worldToLocal(_spVec);
+  }
+  obj.position.copy(_spVec);
+  if (opts.copyQuat && handPosOrTf.quat) {
+    obj.quaternion.copy(handPosOrTf.quat);
+  } else if (opts.rot) {
+    obj.rotation.set(opts.rot[0] || 0, opts.rot[1] || 0, opts.rot[2] || 0);
+  }
+  obj.updateWorldMatrix(true, false);
+};
+
+function _resolveObstacle(ob) {
+  if (!ob) return null;
+  if (ob.isObject3D) {
+    if (!ob.visible) return null;
+    ob.updateWorldMatrix(true, true);
+    _spBox.setFromObject(ob);
+    if (_spBox.isEmpty()) return null;
+    return {
+      kind: 'box', name: ob.name || 'mesh',
+      minX: _spBox.min.x, maxX: _spBox.max.x,
+      minY: _spBox.min.y, maxY: _spBox.max.y,
+      minZ: _spBox.min.z, maxZ: _spBox.max.z,
+    };
+  }
+  if (ob.isBox3) {
+    if (ob.isEmpty()) return null;
+    return {
+      kind: 'box', name: 'box',
+      minX: ob.min.x, maxX: ob.max.x, minY: ob.min.y, maxY: ob.max.y, minZ: ob.min.z, maxZ: ob.max.z,
+    };
+  }
+  if (ob.mesh && ob.mesh.isObject3D) {
+    const r = _resolveObstacle(ob.mesh);
+    if (!r) return null;
+    r.name = ob.name || r.name;
+    if (ob.pad) { r.minX -= ob.pad; r.maxX += ob.pad; r.minZ -= ob.pad; r.maxZ += ob.pad; }
+    return r;
+  }
+  if (typeof ob.r === 'number' && typeof ob.x === 'number' && typeof ob.z === 'number') {
+    return { kind: 'cyl', name: ob.name || 'cyl', x: ob.x, z: ob.z, r: ob.r, minY: ob.minY ?? -1e6, maxY: ob.maxY ?? 1e6 };
+  }
+  if (typeof ob.minX === 'number' && typeof ob.maxX === 'number') {
+    return {
+      kind: 'box', name: ob.name || 'box',
+      minX: ob.minX, maxX: ob.maxX, minZ: ob.minZ, maxZ: ob.maxZ,
+      minY: ob.minY ?? -1e6, maxY: ob.maxY ?? 1e6,
+    };
+  }
+  return null;
+}
+
+/** Check XZ circle (x, z, radius) against world meshes, Box3s, or cylinder obstacles inside vertical span [y0, y1]. */
+export const checkClearance = (x, z, radius = 0.28, obstacles = [], opts = {}) => {
+  const y0 = opts.y0 ?? 0;
+  const y1 = opts.y1 ?? 1.85;
+  const pad = opts.pad ?? 0.03;
+  const R = radius + pad;
+  const hits = [];
+  for (const raw of obstacles) {
+    const ob = _resolveObstacle(raw);
+    if (!ob || ob.maxY <= y0 + 0.02 || ob.minY >= y1 - 0.02) continue;
+    if (ob.kind === 'cyl') {
+      const dx = x - ob.x, dz = z - ob.z;
+      const d = Math.hypot(dx, dz);
+      const minD = R + ob.r;
+      if (d < minD - 1e-4) {
+        const overlap = minD - d;
+        const nx = d > 1e-5 ? dx / d : 1;
+        const nz = d > 1e-5 ? dz / d : 0;
+        hits.push({ name: ob.name, overlap, pushX: nx * overlap, pushZ: nz * overlap });
+      }
+    } else {
+      const cx = Math.max(ob.minX, Math.min(x, ob.maxX));
+      const cz = Math.max(ob.minZ, Math.min(z, ob.maxZ));
+      const dx = x - cx, dz = z - cz;
+      const d = Math.hypot(dx, dz);
+      if (d < R - 1e-4) {
+        let overlap, pushX, pushZ;
+        if (d > 1e-5) {
+          overlap = R - d;
+          pushX = (dx / d) * overlap;
+          pushZ = (dz / d) * overlap;
+        } else {
+          // Circle center is inside the box: push out through the nearest face
+          const dl = x - ob.minX, dr = ob.maxX - x, df = z - ob.minZ, db = ob.maxZ - z;
+          const m = Math.min(dl, dr, df, db);
+          overlap = m + R;
+          if (m === dl) { pushX = -overlap; pushZ = 0; }
+          else if (m === dr) { pushX = overlap; pushZ = 0; }
+          else if (m === df) { pushX = 0; pushZ = -overlap; }
+          else { pushX = 0; pushZ = overlap; }
+        }
+        hits.push({ name: ob.name, overlap, pushX, pushZ });
+      }
+    }
+  }
+  return hits;
+};
+
+/** Push an actor or prop XZ position cleanly outside all solid obstacles (tables, walls, buckets, other actors). */
+export const resolveClearance = (x, z, radius = 0.28, obstacles = [], opts = {}) => {
+  let cx = x, cz = z;
+  const maxIter = opts.iterations ?? 4;
+  let allHits = [];
+  for (let it = 0; it < maxIter; it++) {
+    const hits = checkClearance(cx, cz, radius, obstacles, opts);
+    if (hits.length === 0) break;
+    if (it === 0) allHits = hits;
+    for (const h of hits) {
+      cx += h.pushX;
+      cz += h.pushZ;
+    }
+  }
+  return { x: cx, z: cz, moved: Math.hypot(cx - x, cz - z) > 1e-4, hits: allHits };
+};

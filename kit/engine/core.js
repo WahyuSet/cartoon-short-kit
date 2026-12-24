@@ -338,6 +338,68 @@ function applyLight(modeName, L, K, S, C) {
   }
 }
 
+// ---------- spatial anchors, colliders & post-pose hand helpers ----------
+const anchorMap = new Map();
+const colliders = [];
+
+const addAnchorReg = (parent, name, localPos = [0, 0, 0]) => {
+  const obj = B.addAnchor(parent, name, localPos);
+  if (name) anchorMap.set(name, obj);
+  return obj;
+};
+const anchorWorldReg = (nameOrObj, localOrName = null) => {
+  if (typeof nameOrObj === 'string') {
+    const a = anchorMap.get(nameOrObj);
+    return a ? B.anchorWorld(a, localOrName) : null;
+  }
+  return B.anchorWorld(nameOrObj, localOrName);
+};
+const addColliderReg = (name, meshOrBox, pad = 0) => {
+  const entry = meshOrBox && meshOrBox.isObject3D
+    ? { name, mesh: meshOrBox, pad }
+    : (meshOrBox && meshOrBox.isBox3)
+      ? { name, minX: meshOrBox.min.x - pad, maxX: meshOrBox.max.x + pad, minY: meshOrBox.min.y, maxY: meshOrBox.max.y, minZ: meshOrBox.min.z - pad, maxZ: meshOrBox.max.z + pad }
+      : { name, ...(meshOrBox || {}) };
+  colliders.push(entry);
+  return entry;
+};
+
+function resolveArmAnchor(spec) {
+  if (!spec || Array.isArray(spec) || typeof spec.anchor !== 'string') return spec;
+  const wp = anchorWorldReg(spec.anchor);
+  if (!wp) return null;
+  const off = spec.offset || [0, 0, 0];
+  return {
+    ...spec,
+    world: [wp[0] + (off[0] || 0), wp[1] + (off[1] || 0), wp[2] + (off[2] || 0)],
+  };
+}
+
+function resolveActorPrecision(a) {
+  let out = a;
+  const hasAnchorL = a.armTargetL && !Array.isArray(a.armTargetL) && typeof a.armTargetL.anchor === 'string';
+  const hasAnchorR = a.armTargetR && !Array.isArray(a.armTargetR) && typeof a.armTargetR.anchor === 'string';
+  if (hasAnchorL || hasAnchorR || a.clear) {
+    out = { ...a };
+    if (hasAnchorL) out.armTargetL = resolveArmAnchor(a.armTargetL);
+    if (hasAnchorR) out.armTargetR = resolveArmAnchor(a.armTargetR);
+    if (a.clear && colliders.length > 0) {
+      const m = Actor3DMod.getActorMetrics(a.outfit || {}, a.s ?? 1);
+      const list = Array.isArray(a.clear)
+        ? colliders.filter((c) => a.clear.includes(c.name))
+        : (typeof a.clear === 'object' && Array.isArray(a.clear.ignore))
+          ? colliders.filter((c) => !a.clear.ignore.includes(c.name))
+          : colliders;
+      const pad = typeof a.clear === 'object' && typeof a.clear.pad === 'number' ? a.clear.pad : 0.03;
+      const y0 = a.y ?? 0;
+      const res = B.resolveClearance(a.x ?? 0, a.z ?? 0, m.torsoRadius, list, { y0, y1: y0 + m.headTopY, pad });
+      out.x = res.x;
+      out.z = res.z;
+    }
+  }
+  return out;
+}
+
 function drawCards(actors, fxs, cam, L) {
   for (const pool of [litCards, unlitCards, squareFxCards]) {
     for (const c of pool) c.mesh.visible = c.blob.visible = false;
@@ -350,7 +412,7 @@ function drawCards(actors, fxs, cam, L) {
   const place = (a, isFx) => {
     // Declarative 3D Bean-Head actor (has outfit or rig === '3d', no 2D draw fn) -> Actor3DPool on Layer 0!
     if (!isFx && typeof a.draw !== 'function' && (a.outfit || a.rig === '3d')) {
-      actor3dPool.update(a);
+      actor3dPool.update(resolveActorPrecision(a));
       return;
     }
     const square = Boolean(a.square);
@@ -392,6 +454,17 @@ const ctx = {
   add: B.add, tbox: B.tbox, strut: B.strut, twoTone: Shade.twoTone,
   loadGLB: GLTF.loadGLB, loadGLBPack: GLTF.loadGLBPack,
   buildProp3D: (kind) => Actor3DMod.buildProp3D(kind, renderMode),
+  addAnchor: addAnchorReg,
+  anchorWorld: anchorWorldReg,
+  placeOn: B.placeOn,
+  followHand: B.followHand,
+  addCollider: addColliderReg,
+  checkClearance: (x, z, r, opts) => B.checkClearance(x, z, r, colliders, opts),
+  resolveClearance: (x, z, r, opts) => B.resolveClearance(x, z, r, colliders, opts),
+  actorMetrics: Actor3DMod.getActorMetrics,
+  actorRig: (id) => actor3dPool.get(id),
+  handWorld: (id, side = 'R') => actor3dPool.handWorld(id, side),
+  handTransform: (id, side = 'R') => actor3dPool.handTransform(id, side),
 };
 
 let worldCtrl = null;
@@ -462,9 +535,13 @@ function renderShotState(S, f, outputTarget = null) {
   if (worldCtrl && typeof worldCtrl.update === 'function') {
     worldCtrl.update(f, W_, L, S, K);
   }
-  const actors = typeof story.actorsAt === 'function' ? story.actorsAt(f, T, S.id) : [];
-  const fxs = typeof story.fxAt === 'function' ? story.fxAt(f, T, S.id) : [];
+  const worldApi = { anchor: anchorWorldReg, metrics: Actor3DMod.getActorMetrics, colliders };
+  const actors = typeof story.actorsAt === 'function' ? story.actorsAt(f, T, S.id, worldApi) : [];
+  const fxs = typeof story.fxAt === 'function' ? story.fxAt(f, T, S.id, worldApi) : [];
   drawCards(actors, fxs, camera, L);
+  if (worldCtrl && typeof worldCtrl.afterActors === 'function') {
+    worldCtrl.afterActors(f, W_, ctx, S);
+  }
   noInkFallback(scene);
 
   const D = typeof story.dofAt === 'function' ? story.dofAt(f, S.id) : { focus: 10, cInf: 0 };
@@ -521,6 +598,32 @@ window.renderFrame = (f) => {
   const S = story.shotAt(f);
   renderShotState(S, f, null);
   return true;
+};
+
+window.auditFrame = () => {
+  const reachOverflows = actor3dPool.auditReach();
+  const collisions = [];
+  const visible = [];
+  for (const [id, { rig }] of actor3dPool.actors.entries()) {
+    if (!rig.root.visible) continue;
+    const s = rig.root.scale.x || 1;
+    const m = Actor3DMod.getActorMetrics(rig.outfit, s);
+    const p = rig.root.position;
+    visible.push({ id, x: p.x, y: p.y, z: p.z, r: m.torsoRadius, top: p.y + m.headTopY });
+    const hits = B.checkClearance(p.x, p.z, m.torsoRadius, colliders, { y0: p.y, y1: p.y + m.headTopY, pad: 0.01 });
+    for (const h of hits) collisions.push({ actor: id, obstacle: h.name, overlap: Number(h.overlap.toFixed(3)) });
+  }
+  for (let i = 0; i < visible.length; i++) {
+    for (let j = i + 1; j < visible.length; j++) {
+      const a = visible[i], b = visible[j];
+      if (a.top <= b.y || b.top <= a.y) continue;
+      const d = Math.hypot(a.x - b.x, a.z - b.z);
+      if (d < a.r + b.r) {
+        collisions.push({ actor: a.id, obstacle: b.id, overlap: Number((a.r + b.r - d).toFixed(3)) });
+      }
+    }
+  }
+  return { collisions, reachOverflows };
 };
 
 window.TOTAL = story.TOTAL;

@@ -54,17 +54,18 @@ function makeSmoothOutlineGeo(srcGeo) {
 }
 
 /** View-space normal-extruded BackSide cartoon outline (Blender Solidify style, immune to non-uniform scale squish,
- *  weighted thicker on bottom-right shadow side to match RicksClips3000 bold ~6% W ink contours). */
-function makeOutlineMat(width = 0.030, color = INK) {
+ *  weighted thicker on bottom-right shadow side to match RicksClips3000 calligraphic ~5.5% W ink contours). */
+function makeOutlineMat(width = 0.030, color = INK, opts = {}) {
+  const botBias = opts.botBias ?? 0.34;
   return new THREE.ShaderMaterial({
-    uniforms: { uWidth: { value: width }, uColor: { value: new THREE.Color(color) } },
-    vertexShader: `uniform float uWidth;
+    uniforms: { uWidth: { value: width }, uColor: { value: new THREE.Color(color) }, uBotBias: { value: botBias } },
+    vertexShader: `uniform float uWidth; uniform float uBotBias;
       void main() {
         vec4 vp = modelViewMatrix * vec4(position, 1.0);
         vec3 vn = normalize(normalMatrix * normal);
         // Scale outline proportionally with character root scale while staying uniform across non-uniform hat/squash axes
         float sAvg = (length(modelMatrix[0].xyz) + length(modelMatrix[1].xyz) + length(modelMatrix[2].xyz)) / 3.0;
-        float wBias = 1.0 + 0.24 * clamp(-vn.y * 0.85 + vn.x * 0.35, -0.25, 0.65);
+        float wBias = 1.0 + uBotBias * clamp(-vn.y * 0.85 + vn.x * 0.35, -0.28, 0.78);
         vp.xyz += vn * (uWidth * sAvg * wBias);
         gl_Position = projectionMatrix * vp;
       }`,
@@ -75,8 +76,8 @@ function makeOutlineMat(width = 0.030, color = INK) {
   });
 }
 
-export function attachOutlineShell(mesh, width = 0.030, color = INK) {
-  const sh = new THREE.Mesh(makeSmoothOutlineGeo(mesh.geometry), makeOutlineMat(width, color));
+export function attachOutlineShell(mesh, width = 0.030, color = INK, opts = {}) {
+  const sh = new THREE.Mesh(makeSmoothOutlineGeo(mesh.geometry), makeOutlineMat(width, color, opts));
   sh.castShadow = false;
   sh.receiveShadow = false;
   sh.layers.set(NOINK);
@@ -126,9 +127,26 @@ export function solveLegIK(hipPos, target, thighLen, shinLen) {
   };
 }
 
+function _torsoPushXZ(pt, tc, side = 1) {
+  if (!tc || pt.y <= tc.minY || pt.y >= tc.maxY) return null;
+  const nx = pt.x / tc.rx;
+  const nz = pt.z / tc.rz;
+  const q = Math.hypot(nx, nz);
+  if (q >= 1.0) return null;
+  let ux, uz;
+  if (q > 1e-4) {
+    ux = nx / q;
+    uz = nz / q;
+  } else {
+    ux = side * 0.45;
+    uz = 0.89;
+  }
+  return [ux * tc.rx - pt.x, 0, uz * tc.rz - pt.z];
+}
+
 /** Exact analytical 2-bone arm IK in bodyPivot-local space (shoulder at shPos, hand target at [tx, ty, tz]).
- *  Returns unit quaternions for shoulder and elbow with outward-back pole vector for natural elbow bend. */
-export function solveArmIK(shPos, target, upperLen, foreLen, side = 1, pole = null) {
+ *  Returns unit quaternions for shoulder and elbow with outward-back pole vector + optional torso-clearance push-out. */
+export function solveArmIK(shPos, target, upperLen, foreLen, side = 1, pole = null, torsoClearance = null) {
   const toT = _v3.set(target[0] - shPos.x, target[1] - shPos.y, target[2] - shPos.z);
   const rawL = toT.length();
   const minD = Math.abs(upperLen - foreLen) + 0.008;
@@ -136,17 +154,53 @@ export function solveArmIK(shPos, target, upperLen, foreLen, side = 1, pole = nu
   const d = Math.max(minD, Math.min(maxD, rawL));
   const u = rawL > 1e-5 ? toT.clone().divideScalar(rawL) : new THREE.Vector3(0, -1, 0);
 
-  const pVec = pole ? new THREE.Vector3(pole[0], pole[1], pole[2]) : new THREE.Vector3(side * 0.68, -0.25, -0.68);
-  const v = pVec.addScaledVector(u, -pVec.dot(u));
-  if (v.lengthSq() < 1e-6) {
-    v.set(side, 0, -0.5);
-    v.addScaledVector(u, -v.dot(u));
-  }
-  v.normalize();
-
   const cosA = Math.max(-1, Math.min(1, (upperLen * upperLen + d * d - foreLen * foreLen) / (2 * upperLen * d)));
   const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
-  const elbowPos = new THREE.Vector3().copy(shPos).addScaledVector(u, upperLen * cosA).addScaledVector(v, upperLen * sinA);
+
+  const evalPlane = (pIn) => {
+    const v = pIn.clone().addScaledVector(u, -pIn.dot(u));
+    if (v.lengthSq() < 1e-6) {
+      v.set(side, 0, -0.5);
+      v.addScaledVector(u, -v.dot(u));
+    }
+    v.normalize();
+    const ep = new THREE.Vector3().copy(shPos).addScaledVector(u, upperLen * cosA).addScaledVector(v, upperLen * sinA);
+    return { v, ep };
+  };
+
+  const pVec = pole ? new THREE.Vector3(pole[0], pole[1], pole[2]) : new THREE.Vector3(side * 0.68, -0.25, -0.68);
+  let { v, ep: elbowPos } = evalPlane(pVec);
+
+  // Keep elbow outside torso ellipsoid by searching the exact 2-bone IK elbow circle (preserves exact hand landing & lengths!)
+  if (torsoClearance && !pole && _torsoPushXZ(elbowPos, torsoClearance, side)) {
+    const tc = torsoClearance;
+    const b1 = v.clone();
+    const b2 = new THREE.Vector3().crossVectors(u, b1).normalize();
+    const center = new THREE.Vector3().copy(shPos).addScaledVector(u, upperLen * cosA);
+    const rad = upperLen * sinA;
+    let bestScore = -1e9;
+    let bestV = v;
+    let bestEp = elbowPos;
+    for (let k = 0; k < 12; k++) {
+      const ang = (k / 12) * Math.PI * 2;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const candV = new THREE.Vector3().addScaledVector(b1, ca).addScaledVector(b2, sa);
+      const candEp = new THREE.Vector3().copy(center).addScaledVector(candV, rad);
+      const outY = candEp.y <= tc.minY || candEp.y >= tc.maxY;
+      const q = outY ? 1.25 : Math.hypot(candEp.x / tc.rx, candEp.z / tc.rz);
+      const clearScore = Math.min(q, 1.18) * 4.0;
+      const natBias = (candV.x * side * 0.35) + (candV.z * 0.45) - (candV.y * 0.15);
+      const score = clearScore + natBias;
+      if (score > bestScore) {
+        bestScore = score;
+        bestV = candV;
+        bestEp = candEp;
+      }
+    }
+    v = bestV;
+    elbowPos = bestEp;
+  }
+
   const handPos = new THREE.Vector3().copy(shPos).addScaledVector(u, d);
 
   const dir1 = elbowPos.clone().sub(shPos).normalize();
@@ -163,7 +217,7 @@ export function solveArmIK(shPos, target, upperLen, foreLen, side = 1, pole = nu
 
   const dir2Local = dir2.clone().applyQuaternion(_qInv.copy(qShoulder).invert()).normalize();
   const qElbow = new THREE.Quaternion().setFromUnitVectors(_downY, dir2Local);
-  return { qShoulder, qElbow, elbowPos, handPos };
+  return { qShoulder, qElbow, elbowPos, handPos, reachExceeded: Math.max(0, rawL - maxD) };
 }
 
 // RicksClips3000-calibrated proportions: adult ~3.5 HH (H/W 0.925, legs 1.41 HH, torso 1.10 HH), stout ~3.45 HH, kid ~2.9 HH.
@@ -172,6 +226,48 @@ const BUILDS = {
   stout: { headR: 0.270, headSx: 1.08, headSy: 0.95, headSz: 0.98, torsoR: 0.245, torsoH: 0.19, torsoSx: 1.10, torsoSz: 1.00, legLen: 0.67, armUpper: 0.27, armFore: 0.25 },
   kid:   { headR: 0.250, headSx: 1.06, headSy: 0.96, headSz: 0.96, torsoR: 0.165, torsoH: 0.15, torsoSx: 1.02, torsoSz: 0.86, legLen: 0.49, armUpper: 0.21, armFore: 0.19 },
 };
+
+/** Exact anatomical world metrics for any Actor3D outfit & scale (zero height/reach/clearance guessing!). */
+export function getActorMetrics(outfit = {}, s = 1) {
+  const B = BUILDS[outfit?.build || 'adult'] || BUILDS.adult;
+  const isNoodle = (outfit?.limbStyle || 'noodle') !== 'tube';
+  const footSoleY = isNoodle ? 0.021 : 0.038;
+  const hipY = B.legLen + footSoleY;
+  const torsoCenterY = B.torsoR + B.torsoH * 0.5 - 0.04;
+  const shoulderYLocal = torsoCenterY + B.torsoH * 0.42 + B.torsoR * 0.32;
+  const neckYLocal = torsoCenterY + B.torsoH * 0.5 + B.torsoR * 0.86;
+  const headCenterYLocal = neckYLocal + B.headR * 0.86;
+  const headTopYLocal = headCenterYLocal + B.headR * B.headSy;
+  const torsoRx = B.torsoR * B.torsoSx;
+  const torsoRz = B.torsoR * B.torsoSz;
+  const outlinePad = 0.028;
+  return {
+    footSoleY: footSoleY * s,
+    hipY: hipY * s,
+    waistY: (hipY + torsoCenterY - B.torsoH * 0.35) * s,
+    torsoCenterY: (hipY + torsoCenterY) * s,
+    shoulderY: (hipY + shoulderYLocal) * s,
+    shoulderX: (torsoRx * (isNoodle ? 0.86 : 0.92)) * s,
+    neckY: (hipY + neckYLocal) * s,
+    headCenterY: (hipY + headCenterYLocal) * s,
+    eyeY: (hipY + headCenterYLocal) * s,
+    headTopY: (hipY + headTopYLocal) * s,
+    torsoRx: torsoRx * s,
+    torsoRz: torsoRz * s,
+    torsoRadius: (Math.max(torsoRx, torsoRz) + outlinePad) * s,
+    headRadius: (B.headR * Math.max(B.headSx, B.headSz) + outlinePad) * s,
+    armUpper: B.armUpper * s,
+    armFore: B.armFore * s,
+    reach: (B.armUpper + B.armFore) * s,
+    _localTorso: {
+      cy: torsoCenterY,
+      minY: torsoCenterY - B.torsoH * 0.5 - B.torsoR * 0.85,
+      maxY: torsoCenterY + B.torsoH * 0.5 + B.torsoR * 0.85,
+      rx: torsoRx + 0.045,
+      rz: torsoRz + 0.045,
+    },
+  };
+}
 
 // All 17 ArmPose presets from toon.ts + 6 expressive acting/combat poses mapped to 3D shoulder (pitch, roll, yaw) + elbow bend/roll (radians).
 // Convention: side = -1 (character's right / screen-left when facing +Z), side = +1 (character's left / screen-right).
@@ -245,12 +341,14 @@ function applyFlatCel(mat, opts = {}) {
   const lt = opts.litTint || [0.95, 0.93, 0.90];
   const lo = opts.rampLo ?? 0.14;
   const hi = opts.rampHi ?? 0.50;
+  const bottomShade = opts.bottomShade ?? 0;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uCelShadow = { value: new THREE.Vector3(sh[0], sh[1], sh[2]) };
     shader.uniforms.uCelLit = { value: new THREE.Vector3(lt[0], lt[1], lt[2]) };
     shader.uniforms.uCelRamp = { value: new THREE.Vector2(lo, hi) };
+    shader.uniforms.uCelBotShade = { value: bottomShade };
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uCelShadow; uniform vec3 uCelLit; uniform vec2 uCelRamp;')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uCelShadow; uniform vec3 uCelLit; uniform vec2 uCelRamp; uniform float uCelBotShade;')
       .replace(
         '#include <opaque_fragment>',
         `{
@@ -260,12 +358,54 @@ function applyFlatCel(mat, opts = {}) {
           // Subtle warm tint from scene lights (e.g. cave candle on one cheek) without 3D spherical falloff
           vec3 normTint = rawLight / max(lum, 0.05);
           vec3 lightCast = mix(vec3(1.0), clamp(normTint, vec3(0.86), vec3(1.16)), 0.22 * cel);
-          outgoingLight = diffuseColor.rgb * mix(uCelShadow, uCelLit * lightCast, cel) + totalEmissiveRadiance;
+          vec3 litOut = diffuseColor.rgb * mix(uCelShadow, uCelLit * lightCast, cel);
+          // Optional RicksClips soft bottom-edge shade band (e.g. lower belly/hem of bean torso)
+          if (uCelBotShade > 0.001) {
+            float botW = smoothstep(-0.35, -0.82, geometryNormal.y);
+            litOut *= mix(1.0, 1.0 - uCelBotShade, botW);
+          }
+          outgoingLight = litOut + totalEmissiveRadiance;
         }\n#include <opaque_fragment>`,
       );
   };
-  const key = `flatCel1_${sh.join(',')}_${lt.join(',')}_${lo}_${hi}`;
+  const key = `flatCel2_${sh.join(',')}_${lt.join(',')}_${lo}_${hi}_${bottomShade}`;
   mat.customProgramCacheKey = () => key;
+  return mat;
+}
+
+/** Chain an unbroken RicksClips view-space chin ink contour + subtle jaw crescent onto any head material
+ *  (MeshLambertMaterial/applyFlatCel/twoTone/MeshStandardMaterial) so torso overlap never breaks the chin outline! */
+function applyHeadChinContour(mat, inkCol = '#2d1f1d', opts = {}) {
+  const prevCompile = mat.onBeforeCompile;
+  const prevKey = mat.customProgramCacheKey;
+  const rimCut = opts.rimCut ?? 0.43;
+  const crescentK = opts.crescent ?? 0.36;
+  const inkColor = new THREE.Color(inkCol);
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (typeof prevCompile === 'function') prevCompile(shader, renderer);
+    shader.uniforms.uChinInk = { value: inkColor };
+    shader.uniforms.uChinRim = { value: rimCut };
+    shader.uniforms.uChinCresc = { value: crescentK };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uChinInk; uniform float uChinRim; uniform float uChinCresc;')
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+          float nv = max(dot(geometryNormal, geometryViewDir), 0.0);
+          // Subtle soft jaw shadow crescent (matches RicksClips ~0.91x pastel edge shade on lower-right cheek)
+          float cresc = smoothstep(0.50, 0.92, 1.0 - nv) * clamp(-geometryNormal.y * 0.55 + geometryNormal.x * 0.45 + 0.20, 0.0, 1.0);
+          outgoingLight *= mix(vec3(1.0), vec3(0.92, 0.90, 0.95), cresc * uChinCresc);
+          // Unbroken razor-sharp chin ink arc: activates right where torso hides BackSide shell so jaw corners never double-thicken
+          float chinArc = smoothstep(-0.52, -0.84, geometryNormal.y);
+          float cut = chinArc * (uChinRim + 0.03 * clamp(-geometryNormal.y * 0.75 + geometryNormal.x * 0.25, 0.0, 1.0));
+          float aa = max(fwidth(nv) * 1.4, 0.018);
+          float chinInk = step(0.02, cut) * (1.0 - smoothstep(cut - aa, cut, nv));
+          outgoingLight = mix(outgoingLight, uChinInk, chinInk);
+        }\n#include <opaque_fragment>`,
+      );
+  };
+  const suffix = `chin2_${inkCol}_${rimCut}_${crescentK}`;
+  mat.customProgramCacheKey = () => `${typeof prevKey === 'function' ? prevKey() : ''}_${suffix}`;
   return mat;
 }
 
@@ -328,6 +468,35 @@ function makeBeanHeadGeo(r) {
     const yn = y / r; // -1 chin .. +1 crown
     const taper = 1.0 - 0.06 * yn - 0.03 * yn * yn;
     pos.setXYZ(i, x * taper, y, z * taper);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+/** RicksClips3000 pear-bean 3D torso: tapers narrower into the neck (so head chin overlaps cleanly!),
+ *  swells fuller at the lower belly, and softens into a wide cozy U-bottom instead of a pointy capsule pill. */
+function makeBeanTorsoGeo(r, h) {
+  const g = new THREE.CapsuleGeometry(r, h, 14, 28);
+  const pos = g.attributes.position;
+  const halfH = r + h * 0.5;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const yn = Math.max(-1, Math.min(1, y / halfH)); // -1 bottom .. +1 neck top
+    // Narrower top shoulders (~0.80x), fuller lower belly (~1.09x around yn = -0.35), wide rounded U-base
+    let radK = 1.0;
+    if (yn >= 0) {
+      radK = 1.0 - 0.20 * (yn * yn * 0.8 + yn * 0.2);
+    } else {
+      const belly = Math.sin(Math.min(1, -yn * 1.25) * Math.PI);
+      radK = 1.0 + 0.09 * belly;
+    }
+    // Gently flatten the very bottom cap into a broad RicksClips bean U-curve
+    if (yn < -0.52) {
+      const t = (-yn - 0.52) / 0.48;
+      y += halfH * 0.13 * (t * t);
+      radK *= 1.0 + 0.08 * Math.sin(t * Math.PI * 0.72);
+    }
+    pos.setXYZ(i, x * radK, y, z * radK);
   }
   g.computeVertexNormals();
   return g;
@@ -1287,8 +1456,8 @@ export class Actor3D {
 
     const B = this.build;
     const isNoodle = this.limbStyle === 'noodle';
-    this.flatCel = outfit.flatCel ?? (renderMode === 'B' && lightStyle === 'ricks');
-    const inkCol = outfit.inkCol || (this.flatCel ? '#2d1f1d' : INK);
+    this.flatCel = outfit.flatCel ?? (renderMode === 'D' || (renderMode === 'B' && lightStyle === 'ricks'));
+    const inkCol = outfit.inkCol || (this.flatCel || renderMode === 'B' || renderMode === 'D' ? '#2d1f1d' : INK);
     const mat = (col, opts) => makeActorMat(col, renderMode, opts);
     const inkLimbMat = new THREE.MeshBasicMaterial({ color: inkCol });
 
@@ -1315,10 +1484,13 @@ export class Actor3D {
     this.hipY = B.legLen + this._footSoleY;
     this.thighLen = B.legLen * 0.51;
     this.shinLen = B.legLen * 0.49;
+    this.metrics = getActorMetrics(outfit, 1);
+    this._localTorso = this.metrics._localTorso;
+    this.lastReachOverflow = [];
 
     const makeLeg = (side) => {
       const hip = new THREE.Group();
-      hip.position.set(side * (B.torsoR * 0.46), this.hipY, 0);
+      hip.position.set(side * (B.torsoR * 0.52), this.hipY, 0);
       this.root.add(hip);
       const knee = new THREE.Group();
       knee.position.y = -this.thighLen;
@@ -1334,9 +1506,9 @@ export class Actor3D {
         tubeMesh.layers.set(NOINK);
         this.root.add(tubeMesh);
         // Clean RicksClips stick-foot stroke planted flush at y = 0
-        const sFoot = shadowMesh(new THREE.CapsuleGeometry(0.021, 0.12, 6, 8), inkLimbMat, true, false);
-        sFoot.rotation.set(Math.PI / 2, 0, -side * 0.24);
-        sFoot.position.set(side * 0.015, 0, 0.052);
+        const sFoot = shadowMesh(new THREE.CapsuleGeometry(0.021, 0.145, 6, 8), inkLimbMat, true, false);
+        sFoot.rotation.set(Math.PI / 2, 0, -side * 0.30);
+        sFoot.position.set(side * 0.018, 0, 0.062);
         sFoot.layers.set(NOINK);
         foot.add(sFoot);
       } else {
@@ -1362,10 +1534,11 @@ export class Actor3D {
     this.bodyPivot.position.set(0, this.hipY, 0);
     this.root.add(this.bodyPivot);
 
-    const torsoGeo = new THREE.CapsuleGeometry(B.torsoR, B.torsoH, 10, 24);
+    const torsoGeo = makeBeanTorsoGeo(B.torsoR, B.torsoH);
     const torsoMat = mat('#ffffff', {
       map: this.torsoTex, liftK: 0.90, shadeFloor: 0.56,
-      flatCel: this.flatCel, shadowTint: [0.68, 0.67, 0.72], litTint: [0.94, 0.92, 0.89], rampLo: 0.14, rampHi: 0.50,
+      flatCel: this.flatCel, shadowTint: [0.70, 0.68, 0.74], litTint: [0.94, 0.92, 0.89], rampLo: 0.14, rampHi: 0.50,
+      bottomShade: 0.16,
       globeLift: 0.22, liftCol: '#ddd6e8', roughness: 0.90, envMapIntensity: 0.30,
     });
     this.torsoMesh = shadowMesh(torsoGeo, torsoMat);
@@ -1408,6 +1581,8 @@ export class Actor3D {
       const socket = new THREE.Group();
       socket.position.y = -B.armFore;
       elbow.add(socket);
+      const propMount = new THREE.Group();
+      socket.add(propMount);
 
       let tubeMesh = null;
       if (isNoodle) {
@@ -1431,7 +1606,7 @@ export class Actor3D {
         hand.position.y = -B.armFore;
         elbow.add(hand);
       }
-      return { side, shoulder, elbow, socket, propObj: null, tubeMesh, tubeKey: '' };
+      return { side, shoulder, elbow, socket, propMount, propObj: null, tubeMesh, tubeKey: '' };
     };
     this.armL = makeArm(-1);
     this.armR = makeArm(1);
@@ -1439,7 +1614,7 @@ export class Actor3D {
     // ---- 3D Bean Head + Hat + Optional Beard ----
     this.headPivot = new THREE.Group();
     const neckY = torsoCenterY + B.torsoH * 0.5 + B.torsoR * 0.86;
-    this.headPivot.position.set(0, neckY, 0);
+    this.headPivot.position.set(0, neckY, 0.022);
     this.bodyPivot.add(this.headPivot);
 
     const headGeo = makeBeanHeadGeo(B.headR);
@@ -1450,7 +1625,7 @@ export class Actor3D {
       globeLift: 0.36, liftCol: '#ddd2e8', roughness: 0.92, envMapIntensity: 0.26,
     });
     this.headMesh = shadowMesh(headGeo, headMat);
-    this.headMesh.position.y = B.headR * 0.86;
+    this.headMesh.position.y = B.headR * 0.87;
     this.headMesh.scale.set(B.headSx, B.headSy, B.headSz);
     // Rotate -PI/2 so u=0.5 faces +Z (front face, zero mirroring) and UV seam sits at -Z back.
     this.headMesh.rotation.y = -Math.PI / 2;
@@ -1471,19 +1646,29 @@ export class Actor3D {
       this.headPivot.add(this.hatGroup);
     }
 
-    // Weighted plum/espresso BackSide cartoon outline shell: always ON in Mode B, or when outline=true / outline='shell' / lightStyle='ricks'.
-    const shellOnly = outline === 'shell' || outfit.outline === 'shell';
-    const wantShell = Boolean(outline) || shellOnly || (renderMode === 'B' && outfit.outline !== false) || (lightStyle === 'ricks' && outfit.outline !== false);
+    // Weighted plum/espresso BackSide cartoon outline shell: always ON in Mode B & Mode D (unless explicitly 'inkpass' or false),
+    // or when outline=true / outline='shell' / lightStyle='ricks'. Mode D uses shellOnly on NOINK so InkPass never double-strokes!
+    const useInkPassOnly = outline === 'inkpass' || outfit.outline === 'inkpass';
+    const wantShell = !useInkPassOnly && outfit.outline !== false && (
+      Boolean(outline) || outfit.outline === 'shell' || renderMode === 'B' || renderMode === 'D' || lightStyle === 'ricks'
+    );
+    const shellOnly = wantShell && (
+      outline === 'shell' || outfit.outline === 'shell' || renderMode === 'B' || renderMode === 'D' || lightStyle === 'ricks'
+    );
     if (wantShell) {
-      // Calibrated to RicksClips3000 bold ink contour (~5.5-6.0% of head width W = 0.55 m; slightly finer in flatCel)
-      const owScale = this.flatCel ? 0.88 : 1.0;
-      attachOutlineShell(this.headMesh, 0.031 * owScale, inkCol);
-      attachOutlineShell(this.torsoMesh, 0.027 * owScale, inkCol);
-      if (this.beardMesh) attachOutlineShell(this.beardMesh, 0.020 * owScale, inkCol);
+      // Unbroken RicksClips chin outline on headMat so torso collar never breaks the lower head contour
+      applyHeadChinContour(headMat, inkCol, { rimCut: 0.44, crescent: this.flatCel ? 0.36 : 0.24 });
+      // Calibrated to RicksClips3000 bold calligraphic ink contour (~5.5% of head width W = 0.55 m)
+      const owScale = this.flatCel ? 0.92 : 1.0;
+      // Keep head shell bottom bias balanced so no downward shoulder spikes jut out beside the neck,
+      // while giving the pear-bean torso a bold heavy bottom U-outline matching RicksClips!
+      attachOutlineShell(this.headMesh, 0.030 * owScale, inkCol, { botBias: 0.16 });
+      attachOutlineShell(this.torsoMesh, 0.028 * owScale, inkCol, { botBias: 0.48 });
+      if (this.beardMesh) attachOutlineShell(this.beardMesh, 0.020 * owScale, inkCol, { botBias: 0.20 });
       if (this.hatGroup) {
         const hatMeshes = [];
         this.hatGroup.traverse((o) => { if (o.isMesh) hatMeshes.push(o); });
-        for (const hm of hatMeshes) attachOutlineShell(hm, 0.021 * owScale, inkCol);
+        for (const hm of hatMeshes) attachOutlineShell(hm, 0.021 * owScale, inkCol, { botBias: 0.22 });
       }
       if (shellOnly) {
         this.headMesh.layers.set(NOINK);
@@ -1531,12 +1716,24 @@ export class Actor3D {
     _v1.set(0, -this.build.armUpper, 0).applyQuaternion(_q1).add(p0);
     _q2.setFromEuler(arm.elbow.rotation).premultiply(_q1);
     _v2.set(0, -this.build.armFore, 0).applyQuaternion(_q2).add(_v1);
+    // Keep curved noodle arm outside the torso capsule when reaching across the chest (pins p0 & p2 exactly)
+    let bendOff = null;
+    if (this._localTorso && _v2.z >= -this._localTorso.rz * 0.6) {
+      const mx = 0.25 * p0.x + 0.5 * (_v1.x * 0.86 + 0.07 * (p0.x + _v2.x)) + 0.25 * _v2.x;
+      const my = 0.25 * p0.y + 0.5 * (_v1.y * 0.86 + 0.07 * (p0.y + _v2.y)) + 0.25 * _v2.y;
+      const mz = 0.25 * p0.z + 0.5 * (_v1.z * 0.86 + 0.07 * (p0.z + _v2.z)) + 0.25 * _v2.z;
+      const push = _torsoPushXZ(_v4.set(mx, my, mz), this._localTorso, arm.side);
+      if (push) {
+        bendOff = _v5.set(push[0] * 1.9, 0, Math.max(0, push[2]) * 1.9);
+      }
+    }
     const key = [
       Math.round(p0.y * 1000),
       Math.round(_v1.x * 1000), Math.round(_v1.y * 1000), Math.round(_v1.z * 1000),
       Math.round(_v2.x * 1000), Math.round(_v2.y * 1000), Math.round(_v2.z * 1000),
+      bendOff ? `${Math.round(bendOff.x * 1000)}:${Math.round(bendOff.z * 1000)}` : '',
     ].join(',');
-    updateNoodleTube(arm, p0, _v1, _v2, 0.0195, key);
+    updateNoodleTube(arm, p0, _v1, _v2, 0.0195, key, bendOff);
   }
 
   _updateNoodleLeg(leg, bend = null) {
@@ -1573,7 +1770,11 @@ export class Actor3D {
         loc = [wv.x, wv.y, wv.z];
       }
       const pole = !Array.isArray(targetSpec) && targetSpec.pole ? targetSpec.pole : null;
-      const ik = solveArmIK(arm.shoulder.position, loc, this.build.armUpper, this.build.armFore, s, pole);
+      const avoidTorso = !Array.isArray(targetSpec) && targetSpec.avoidTorso === false ? null : this._localTorso;
+      const ik = solveArmIK(arm.shoulder.position, loc, this.build.armUpper, this.build.armFore, s, pole, avoidTorso);
+      if (ik.reachExceeded > 0.025) {
+        this.lastReachOverflow.push({ side: s < 0 ? 'L' : 'R', excess: ik.reachExceeded });
+      }
       arm.shoulder.rotation.setFromQuaternion(ik.qShoulder, 'XYZ');
       arm.elbow.rotation.setFromQuaternion(ik.qElbow, 'XYZ');
       this._updateNoodleArm(arm);
@@ -1609,21 +1810,49 @@ export class Actor3D {
     leg.foot.rotation.set(-(ik.hipRx + ik.kneeRx) + footPitch, 0, -ik.hipRz);
   }
 
-  _syncProp(arm, propSpec, isRight) {
+  _syncProp(arm, propSpec, isRight, propOpts = null) {
     const key = propSpec && propSpec.isObject3D ? propSpec.uuid : String(propSpec || '');
     const cur = isRight ? this._propKeyR : this._propKeyL;
-    if (key === cur) return;
-    if (arm.propObj) {
-      arm.socket.remove(arm.propObj);
-      arm.propObj = null;
+    if (key !== cur) {
+      if (arm.propObj) {
+        arm.propMount.remove(arm.propObj);
+        arm.propObj = null;
+      }
+      if (isRight) this._propKeyR = key; else this._propKeyL = key;
+      if (propSpec) {
+        const obj = buildProp3D(propSpec, this.renderMode);
+        if (obj) {
+          arm.propObj = obj;
+          arm.propMount.add(obj);
+        }
+      }
     }
-    if (isRight) this._propKeyR = key; else this._propKeyL = key;
-    if (!propSpec) return;
-    const obj = buildProp3D(propSpec, this.renderMode);
-    if (obj) {
-      arm.propObj = obj;
-      arm.socket.add(obj);
-    }
+    const off = propOpts?.offset;
+    const rot = propOpts?.rot;
+    const sc = propOpts?.scale;
+    arm.propMount.position.set(off?.[0] || 0, off?.[1] || 0, off?.[2] || 0);
+    arm.propMount.rotation.set(rot?.[0] || 0, rot?.[1] || 0, rot?.[2] || 0);
+    if (Array.isArray(sc)) arm.propMount.scale.set(sc[0] ?? 1, sc[1] ?? 1, sc[2] ?? 1);
+    else arm.propMount.scale.setScalar(typeof sc === 'number' ? sc : 1);
+  }
+
+  /** Return exact post-IK world position [x, y, z] of left ('L'/-1) or right ('R'/1) hand socket. */
+  getHandWorld(side = 'R') {
+    this.root.updateMatrixWorld(true);
+    const arm = side === 'L' || side === 'l' || side === -1 ? this.armL : this.armR;
+    arm.socket.getWorldPosition(_v1);
+    return [_v1.x, _v1.y, _v1.z];
+  }
+
+  /** Return exact post-IK world { pos: [x,y,z], quat: Quaternion } of left or right hand socket. */
+  getHandTransform(side = 'R') {
+    this.root.updateMatrixWorld(true);
+    const arm = side === 'L' || side === 'l' || side === -1 ? this.armL : this.armR;
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    arm.socket.getWorldPosition(pos);
+    arm.socket.getWorldQuaternion(quat);
+    return { pos: [pos.x, pos.y, pos.z], quat };
   }
 
   /** Apply declarative frame state to the 3D character rig. */
@@ -1736,14 +1965,17 @@ export class Actor3D {
         this.legR.knee.rotation.set(0.55, 0, 0);
       } else {
         // Subtle RicksClips A-stance (feet slightly wider than hips)
-        this.legL.hip.rotation.set(0, 0, -0.055);
-        this.legR.hip.rotation.set(0, 0, 0.055);
+        this.legL.hip.rotation.set(0, 0, -0.065);
+        this.legR.hip.rotation.set(0, 0, 0.065);
         this.legL.knee.rotation.set(0, 0, 0);
         this.legR.knee.rotation.set(0, 0, 0);
       }
     }
-    this._updateNoodleLeg(this.legL, st.legBendL);
-    this._updateNoodleLeg(this.legR, st.legBendR);
+    const isNormalStand = !st.footL && !st.footR && mode !== 'sit' && !st.sit && !(isWalking && stepLen > 0.001) && (st.stance || 'normal') === 'normal';
+    const defBendL = st.legBendL ?? (isNormalStand ? [-0.026, 0, 0.016] : null);
+    const defBendR = st.legBendR ?? (isNormalStand ? [0.022, 0, 0.012] : null);
+    this._updateNoodleLeg(this.legL, defBendL);
+    this._updateNoodleLeg(this.legR, defBendR);
 
     const bob = st.bob || 0;
     this.bodyPivot.position.y = this.hipY + bodyDrop + bob;
@@ -1774,11 +2006,12 @@ export class Actor3D {
 
     const walkSw = isWalking && stepLen > 0.001 ? Math.sin(two * ph) * Math.min(0.55, stepLen * 0.85) : 0;
     const wavePh = st.wave ?? ph * 6;
+    this.lastReachOverflow = [];
     this._poseArm(this.armL, st.armL ?? st.L ?? 'hang', walkSw, wavePh, st.armTargetL);
     this._poseArm(this.armR, st.armR ?? st.R ?? 'hang', walkSw, wavePh, st.armTargetR);
 
-    this._syncProp(this.armL, st.propL, false);
-    this._syncProp(this.armR, st.propR ?? st.prop, true);
+    this._syncProp(this.armL, st.propL, false, { offset: st.propOffsetL, rot: st.propRotL, scale: st.propScaleL });
+    this._syncProp(this.armR, st.propR ?? st.prop, true, { offset: st.propOffsetR, rot: st.propRotR, scale: st.propScaleR });
 
     if (this.cape) {
       this.cape.rotation.x = 0.08 + Math.abs(walkSw) * 0.25 + Math.max(0, -(st.bodyPitch || 0) * 0.4);
@@ -1849,6 +2082,30 @@ export class Actor3DPool {
     }
     entry.rig.applyState(spec);
     return entry.rig;
+  }
+
+  get(id) {
+    const e = this.actors.get(id);
+    return e && e.rig.root.visible ? e.rig : null;
+  }
+
+  handWorld(id, side = 'R') {
+    const rig = this.get(id);
+    return rig ? rig.getHandWorld(side) : null;
+  }
+
+  handTransform(id, side = 'R') {
+    const rig = this.get(id);
+    return rig ? rig.getHandTransform(side) : null;
+  }
+
+  auditReach() {
+    const out = [];
+    for (const [id, { rig }] of this.actors.entries()) {
+      if (!rig.root.visible) continue;
+      for (const ov of rig.lastReachOverflow || []) out.push({ id, ...ov });
+    }
+    return out;
   }
 
   dispose() {

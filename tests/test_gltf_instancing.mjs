@@ -142,7 +142,8 @@ test('Actor3D Mode B + ricks auto-enables Flat-Cel 2D shader and supports Bendy 
   const a = new Actor3D({ jacket: '#218270', hat: 'beanie', bangs: 'wavy', hair: '#2e1d18' }, { renderMode: 'B', lightStyle: 'ricks' });
   assert.equal(a.flatCel, true);
   assert.equal(a.headMesh.material.isMeshLambertMaterial, true, 'Flat-Cel head uses patched MeshLambertMaterial instead of glossy PBR');
-  assert.ok(a.headMesh.material.customProgramCacheKey().startsWith('flatCel1_'));
+  assert.ok(a.headMesh.material.customProgramCacheKey().startsWith('flatCel2_'));
+  assert.ok(a.headMesh.material.customProgramCacheKey().includes('_chin2_'), 'head must chain unbroken chin contour shader');
 
   a.applyState({ footR: [0.18, 0.03, 0.22], legBendR: [0.34, 0.02, 0.14] });
   const keyBent = a.legR.tubeKey;

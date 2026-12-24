@@ -196,14 +196,20 @@ const chunks = Array.from({ length: numWorkers }, (_, i) => {
   return frames.slice(a, z);
 });
 
+const runAudit = process.env.AUDIT === '1' || (process.env.AUDIT !== '0' && frames.length <= 60);
 const t0 = Date.now();
-await Promise.all(pages.map((pg, idx) => pg.evaluate(async ([list, q]) => {
+const workerAudits = await Promise.all(pages.map((pg, idx) => pg.evaluate(async ([list, q, doAudit]) => {
   if (window.location.hash === '#nd') window.DEBUG_ND = 1;
   if (window.location.hash === '#e') window.DEBUG_E = 1;
   const c = document.getElementById('c');
   const inflight = [];
+  const warns = [];
   for (const f of list) {
     window.renderFrame(f);
+    if (doAudit && typeof window.auditFrame === 'function') {
+      const a = window.auditFrame();
+      if (a && (a.collisions.length || a.reachOverflows.length)) warns.push({ f, ...a });
+    }
     const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', q));
     const req = fetch(`/_frame?f=${f}`, { method: 'POST', body: blob }).then((r) => {
       if (!r.ok) throw new Error(`save frame ${f} HTTP ${r.status}`);
@@ -212,7 +218,23 @@ await Promise.all(pages.map((pg, idx) => pg.evaluate(async ([list, q]) => {
     if (inflight.length >= 4) await inflight.shift();
   }
   await Promise.all(inflight);
-}, [chunks[idx], +qual])));
+  return warns;
+}, [chunks[idx], +qual, runAudit])));
+
+if (runAudit) {
+  const warns = workerAudits.flat().sort((a, b) => a.f - b.f);
+  if (warns.length) {
+    for (const w of warns) {
+      const parts = [
+        ...w.collisions.map((c) => `collide ${c.actor}<->${c.obstacle} (${c.overlap}m)`),
+        ...w.reachOverflows.map((r) => `reach ${r.id}.${r.side} (+${r.excess.toFixed(2)}m)`),
+      ];
+      console.log(`AUDIT WARN f${String(w.f).padStart(4, '0')}: ${parts.join('; ')}`);
+    }
+  } else {
+    console.log('AUDIT OK: 0 collisions, 0 reach overflows');
+  }
+}
 
 const dt = (Date.now() - t0) / 1000;
 console.log(`done ${saved} frames (${numWorkers}w) in ${dt.toFixed(2)}s, ${(dt / frames.length).toFixed(3)} s/frame`);

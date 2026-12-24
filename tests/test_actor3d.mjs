@@ -33,13 +33,21 @@ test('Actor3D builds valid 3D mesh hierarchy (noodle default + tube option + Mod
 
   assert.equal(actor.limbStyle, 'noodle');
   assert.ok(countMeshes(actor.root) >= 12, 'expected head, torso, noodle limbs, feet, hat, beard, cape meshes');
-  // Head, torso, hat stay on Layer 0 for InkPass silhouette; dark ink noodle limbs sit on NOINK to stay crisp & thin
-  assert.equal(actor.headMesh.layers.isEnabled(0), true);
-  assert.equal(actor.torsoMesh.layers.isEnabled(0), true);
+  // Mode D defaults to RicksClips Solidify outline shells on NOINK (matching Mode B, zero double-stroking with world InkPass)
+  assert.equal(actor.headMesh.layers.isEnabled(NOINK), true);
+  assert.equal(actor.torsoMesh.layers.isEnabled(NOINK), true);
+  assert.ok(actor.headMesh.children.length >= 1, 'Mode D head must have BackSide outline shell');
+  assert.ok(actor.torsoMesh.children.length >= 1, 'Mode D torso must have BackSide outline shell');
   assert.equal(actor.armL.tubeMesh.layers.isEnabled(NOINK), true);
   assert.equal(actor.legL.tubeMesh.layers.isEnabled(NOINK), true);
   assert.equal(actor.headMesh.castShadow, true);
   assert.equal(actor.armL.tubeMesh.castShadow, true);
+
+  // Opt-out outline: 'inkpass' keeps Mode D head & torso on Layer 0 for world InkPass
+  const inkPassD = new Actor3D({ jacket: '#2c7050', hat: 'bowler', outline: 'inkpass' }, { renderMode: 'D' });
+  assert.equal(inkPassD.headMesh.layers.isEnabled(0), true);
+  assert.equal(inkPassD.headMesh.children.length, 0);
+  inkPassD.dispose();
 
   // Verify realistic standing height (~1.5 - 2.2 m)
   const box = new THREE.Box3().setFromObject(actor.root);
