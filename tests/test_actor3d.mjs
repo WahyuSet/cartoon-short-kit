@@ -125,6 +125,26 @@ test('all 3D hats, 11 hair styles (flush painted + 3D accents), and 12 built-in 
   assert.equal(mulletB.hatGroup.position.y, mulletBaseY, 'hatPop must not detach hair from head');
   mulletB.dispose();
 
+  // Combining any 3D hat + hairStyle builds separate hairGroup glued to scalp while hatPop lifts only the hat
+  const combo = new Actor3D(
+    { jacket: '#e87830', hat: 'cap', hatCol: '#df3c34', hairStyle: 'hair_ponytail', hair: '#3d2416' },
+    { renderMode: 'D' },
+  );
+  assert.ok(combo.hatGroup && countMeshes(combo.hatGroup) >= 3, 'combo should keep full 3D cap');
+  assert.ok(combo.hairGroup && countMeshes(combo.hairGroup) >= 5, 'combo should build separate 3D ponytail hairGroup');
+  assert.equal(combo.hairGroup.children[0].layers.isEnabled(NOINK), true, 'Mode D hairGroup must sit on NOINK');
+  const comboHatY = combo.hatGroup.position.y;
+  const comboHairY = combo.hairGroup.position.y;
+  combo.applyState({ hatPop: 0.14, hatTilt: 0.12 });
+  assert.ok(Math.abs(combo.hatGroup.position.y - (comboHatY + 0.14)) < 1e-6, 'hatPop must lift the cap');
+  assert.equal(combo.hairGroup.position.y, comboHairY, 'hatPop must NOT detach hairGroup from scalp');
+  combo.dispose();
+
+  // Under-hat curly hair suppresses upper-crown puffs so curls never poke through the hat top
+  const fullCurly = buildHat3D({ hat: 'hair_curly', hair: '#2e1d14' }, 'D', 0.3);
+  const underCurly = buildHat3D({ hat: 'hair_curly', hair: '#2e1d14', _underHat: true }, 'D', 0.3);
+  assert.ok(countMeshes(underCurly) < countMeshes(fullCurly), '_underHat curly hair should omit crown-poking puffs');
+
   const props = ['shovel', 'pickaxe', 'broken_pickaxe', 'coin', 'goldnugget', 'moneybag', 'moneybag_gbp', 'lantern', 'sword', 'rifle', 'hammer', 'cup', 'book'];
   for (const prop of props) {
     const p = buildProp3D(prop, 'D');

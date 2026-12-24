@@ -692,12 +692,19 @@ function traceSmoothLine(ctx, pts, move = true) {
 
 /** Paint flush RicksClips-style scalp hair, hairline ink border, sideburns, and strand strokes onto the 1024x512 head UV. */
 function paintHairOnHead(ctx, outfit) {
-  const kind = outfit.hat;
-  const isHair = isHairStyle(kind);
-  if (!isHair && !(outfit.hair && kind)) return;
+  const rawHat = outfit.hat;
+  const isHatHair = isHairStyle(rawHat);
+  const explicitBald = outfit.hair === false || outfit.hair === 'none' || outfit.hair === 'bald';
+  const comboHair = (!isHatHair && isHairStyle(outfit.hairStyle)) ? outfit.hairStyle : null;
+  if (!isHatHair && !comboHair && (!rawHat || explicitBald)) return;
+  if (explicitBald && !isHatHair) return;
 
+  const kind = isHatHair ? rawHat : (comboHair || rawHat);
+  const isHair = isHatHair || Boolean(comboHair && !outfit.bangs);
   const isWhiteBald = kind === 'hair_balding_white';
-  const hCol = outfit.hair || (isWhiteBald ? DEFAULT_WHITE_HAIR : '#4d3826');
+  const defaultCol = isWhiteBald ? DEFAULT_WHITE_HAIR : (outfit.moustache || outfit.beard || '#4a3525');
+  const hCol = (typeof outfit.hair === 'string' && outfit.hair && outfit.hair !== 'none' && outfit.hair !== 'bald')
+    ? outfit.hair : defaultCol;
   const strandCol = mixHex(hCol, INK, isWhiteBald ? 0.35 : 0.48);
   const lineW = 10.5;
 
@@ -737,29 +744,71 @@ function paintHairOnHead(ctx, outfit) {
     ctx.restore();
   };
 
-  // Hair peeking under a hat (clean back hair + curved temple sideburn notch, or bold wavy bangs under beanie)
+  // Hair peeking under a hat (auto-enabled unless outfit.hair === false/'bald'; supports wavy/side/part/straight/short bangs)
   if (!isHair) {
-    if (outfit.bangs === 'wavy') {
-      const pts = [[0, 250], [180, 246], [284, 232], [338, 206]];
-      // Scalloped wavy fringe sitting cleanly between beanie cuff (~163px) and brows (~212px)
+    const defaultBangs = rawHat === 'beanie'
+      ? 'wavy'
+      : (rawHat === 'beret' || rawHat === 'flatcap' || rawHat === 'crown') ? 'side' : 'short';
+    const bStyle = outfit.bangs || defaultBangs;
+
+    if (bStyle === 'wavy') {
+      const pts = [[0, 268], [180, 264], [284, 246], [336, 214]];
       const bumps = 6;
       for (let i = 0; i <= bumps * 2; i++) {
-        const x = 352 + (320 * i) / (bumps * 2);
+        const x = 350 + (324 * i) / (bumps * 2);
         const y = i % 2 === 0 ? 188 : 210;
         pts.push([x, y]);
       }
-      pts.push([686, 206], [740, 232], [844, 246], [1024, 250]);
+      pts.push([688, 214], [740, 246], [844, 264], [1024, 268]);
       fillTopCap(pts, false);
       return;
     }
+    if (bStyle === 'side') {
+      fillTopCap([
+        [0, 304], [180, 300], [268, 286], [312, 282], [344, 274], [358, 232],
+        [374, 188], [412, 168], [430, 148], [456, 174], [524, 194], [608, 206],
+        [662, 214], [672, 262], [696, 282], [756, 286], [844, 300], [1024, 304],
+      ]);
+      drawStrands([
+        [[436, 154], [504, 174], [588, 188]],
+        [[458, 144], [542, 162], [634, 182]],
+        [[300, 224], [326, 244], [340, 268]],
+      ], 5.4);
+      return;
+    }
+    if (bStyle === 'part') {
+      fillTopCap([
+        [0, 308], [176, 304], [260, 288], [308, 282], [344, 270], [362, 222],
+        [394, 190], [456, 184], [512, 152], [568, 184], [630, 190],
+        [662, 222], [680, 270], [716, 282], [764, 288], [848, 304], [1024, 308],
+      ]);
+      drawStrands([
+        [[498, 154], [454, 166], [408, 178]],
+        [[526, 154], [570, 166], [616, 178]],
+      ], 5.4);
+      return;
+    }
+    if (bStyle === 'straight') {
+      fillTopCap([
+        [0, 304], [180, 300], [274, 286], [332, 278], [356, 244], [364, 202],
+        [436, 200], [512, 198], [588, 200], [660, 202], [668, 244],
+        [692, 278], [750, 286], [844, 300], [1024, 304],
+      ]);
+      drawStrands([
+        [[442, 164], [442, 190]],
+        [[512, 162], [512, 188]],
+        [[582, 164], [582, 190]],
+      ], 5.0);
+      return;
+    }
     fillTopCap([
-      [0, 304], [180, 300], [262, 282], [308, 276], [336, 282], [356, 250],
-      [358, 206], [392, 168], [512, 156], [632, 168], [666, 206],
-      [668, 250], [688, 282], [716, 276], [762, 282], [844, 300], [1024, 304],
+      [0, 308], [180, 304], [262, 288], [306, 282], [338, 284], [358, 256],
+      [364, 214], [398, 182], [512, 172], [626, 182], [660, 214],
+      [666, 256], [686, 284], [718, 282], [762, 288], [844, 304], [1024, 308],
     ]);
     drawStrands([
-      [[294, 218], [322, 236], [338, 260]],
-      [[730, 218], [702, 236], [686, 260]],
+      [[294, 224], [322, 244], [338, 268]],
+      [[730, 224], [702, 244], [686, 268]],
     ], 5.2);
     return;
   }
@@ -1106,16 +1155,15 @@ export function buildHat3D(outfit, renderMode = 'A', headR = 0.30, flatCel = fal
     // Flush RicksClips-style hair painted directly onto headTex for a pure egg silhouette (zero helmet overhang)
     return null;
   } else if (kind === 'hair_bun') {
-    // Flush scalp painted on headTex; only the top bun + tie extend outside the head contour
     const hMat = mat(outfit.hair || '#4d3826', { liftK: 1.05, shadeFloor: 0.70 });
     const tieMat = mat(outfit.hatBand || '#d94c54', { liftK: 1.05, shadeFloor: 0.60 });
-    const bun = shadowMesh(new THREE.SphereGeometry(headR * 0.44, 18, 14), hMat);
+    const bun = shadowMesh(new THREE.SphereGeometry(headR * (outfit._underHat ? 0.38 : 0.44), 18, 14), hMat);
     bun.scale.set(1.04, 0.92, 1.04);
-    bun.position.set(0, headR * 1.14, -headR * 0.08);
+    bun.position.set(0, headR * (outfit._underHat ? -0.10 : 1.14), -headR * (outfit._underHat ? 0.96 : 0.08));
     g.add(bun);
-    const tie = shadowMesh(new THREE.TorusGeometry(headR * 0.28, headR * 0.058, 8, 18), tieMat);
-    tie.rotation.x = Math.PI / 2 - 0.10;
-    tie.position.set(0, headR * 0.88, -headR * 0.06);
+    const tie = shadowMesh(new THREE.TorusGeometry(headR * (outfit._underHat ? 0.24 : 0.28), headR * 0.055, 8, 18), tieMat);
+    tie.rotation.x = outfit._underHat ? 0.15 : (Math.PI / 2 - 0.10);
+    tie.position.set(0, headR * (outfit._underHat ? -0.06 : 0.88), -headR * (outfit._underHat ? 0.80 : 0.06));
     g.add(tie);
   } else if (kind === 'hair_long') {
     // Flush parted scalp painted on headTex; 3D drape hangs cleanly from temples/back to shoulders
@@ -1135,14 +1183,19 @@ export function buildHat3D(outfit, renderMode = 'A', headR = 0.30, flatCel = fal
     backCurtain.position.set(0, -headR * 0.40, -headR * 0.62);
     g.add(backCurtain);
   } else if (kind === 'hair_ponytail') {
-    // Flush swept scalp painted on headTex; only hair-tie + high arching ponytail extend behind head
     const hMat = mat(outfit.hair || '#4d3826', { liftK: 1.05, shadeFloor: 0.70 });
     const tieMat = mat(outfit.hatBand || '#d94c54', { liftK: 1.05, shadeFloor: 0.60 });
+    const low = Boolean(outfit._underHat);
     const tie = shadowMesh(new THREE.TorusGeometry(headR * 0.18, headR * 0.06, 8, 16), tieMat);
-    tie.rotation.x = 0.65;
-    tie.position.set(0, headR * 0.62, -headR * 0.84);
+    tie.rotation.x = low ? 0.35 : 0.65;
+    tie.position.set(0, headR * (low ? 0.18 : 0.62), -headR * (low ? 0.94 : 0.84));
     g.add(tie);
-    const tailSegs = [
+    const tailSegs = low ? [
+      [0,  0.22, -1.18, 0.27, 0.27, 0.34, 0.36],
+      [0, -0.04, -1.46, 0.30, 0.42, 0.30, 0.14],
+      [0, -0.48, -1.52, 0.27, 0.44, 0.26, -0.06],
+      [0, -0.88, -1.44, 0.19, 0.30, 0.18, -0.22],
+    ] : [
       [0, 0.74, -1.10, 0.29, 0.29, 0.36, 0.42],
       [0, 0.50, -1.42, 0.31, 0.43, 0.31, 0.18],
       [0, 0.02, -1.52, 0.29, 0.46, 0.27, -0.06],
@@ -1156,9 +1209,14 @@ export function buildHat3D(outfit, renderMode = 'A', headR = 0.30, flatCel = fal
       g.add(seg);
     }
   } else if (kind === 'hair_spiky') {
-    // Flush jagged hairline painted on headTex; only the bold cartoon spikes emerge from the crown
     const hMat = mat(outfit.hair || '#4d3826', { liftK: 1.05, shadeFloor: 0.70 });
-    const spikes = [
+    const spikes = outfit._underHat ? [
+      [-0.88, 0.18,  0.24, 0.22, 0.54,  0.24,  1.25],
+      [ 0.88, 0.18,  0.24, 0.22, 0.54,  0.24, -1.25],
+      [-0.86, 0.02, -0.34, 0.24, 0.58, -0.32,  1.35],
+      [ 0.86, 0.02, -0.34, 0.24, 0.58, -0.32, -1.35],
+      [ 0.0, -0.08, -0.92, 0.26, 0.62, -1.35,  0.0],
+    ] : [
       [0.04, 1.12, 0.22, 0.34, 0.90, 0.32, -0.10],
       [-0.44, 1.00, 0.12, 0.31, 0.82, 0.18, 0.50],
       [0.46, 0.98, 0.10, 0.31, 0.82, 0.16, -0.52],
@@ -1174,9 +1232,14 @@ export function buildHat3D(outfit, renderMode = 'A', headR = 0.30, flatCel = fal
       g.add(cone);
     }
   } else if (kind === 'hair_curly') {
-    // Flush scalloped scalp painted on headTex; outer lush curly puff cloud frames the head
     const hMat = mat(outfit.hair || '#4d3826', { liftK: 1.05, shadeFloor: 0.70 });
-    const puffs = [
+    const puffs = outfit._underHat ? [
+      [-0.86, 0.26,  0.22, 0.30], [ 0.86, 0.26,  0.22, 0.30],
+      [-0.96, 0.00, -0.14, 0.34], [ 0.96, 0.00, -0.14, 0.34],
+      [-0.84, -0.26, -0.44, 0.31], [ 0.84, -0.26, -0.44, 0.31],
+      [-0.50, 0.14, -0.78, 0.34], [ 0.50, 0.14, -0.78, 0.34],
+      [ 0.00, 0.16, -0.90, 0.36], [ 0.00, -0.24, -0.84, 0.34],
+    ] : [
       [0, 1.08, 0.04, 0.44],
       [-0.56, 0.94, 0.20, 0.42], [0.56, 0.94, 0.20, 0.42],
       [-0.24, 0.88, 0.58, 0.32], [0.24, 0.88, 0.58, 0.32],
@@ -1205,9 +1268,8 @@ export function buildHat3D(outfit, renderMode = 'A', headR = 0.30, flatCel = fal
       g.add(puff);
     }
   } else if (kind === 'hair_mullet') {
-    // Flush feathered short bangs & back nape on headTex; 3D crown tufts + long flared back mullet tail
     const hMat = mat(outfit.hair || '#4d3826', { liftK: 1.05, shadeFloor: 0.70 });
-    const topTufts = [
+    const topTufts = outfit._underHat ? [] : [
       [0.0,   1.02, 0.16, 0.28, 0.50, 0.26, -0.06],
       [-0.36, 0.94, 0.12, 0.24, 0.44, 0.20, 0.36],
       [0.36,  0.94, 0.12, 0.24, 0.44, 0.20, -0.36],
@@ -1645,6 +1707,13 @@ export class Actor3D {
       this.hatGroup.position.y = this._hatBaseY;
       this.headPivot.add(this.hatGroup);
     }
+    this.hairGroup = (!isHairStyle(outfit.hat) && isHairStyle(outfit.hairStyle))
+      ? buildHat3D({ ...outfit, hat: outfit.hairStyle, _underHat: true }, renderMode, B.headR, this.flatCel)
+      : null;
+    if (this.hairGroup) {
+      this.hairGroup.position.y = this._hatBaseY;
+      this.headPivot.add(this.hairGroup);
+    }
 
     // Weighted plum/espresso BackSide cartoon outline shell: always ON in Mode B & Mode D (unless explicitly 'inkpass' or false),
     // or when outline=true / outline='shell' / lightStyle='ricks'. Mode D uses shellOnly on NOINK so InkPass never double-strokes!
@@ -1665,16 +1734,18 @@ export class Actor3D {
       attachOutlineShell(this.headMesh, 0.030 * owScale, inkCol, { botBias: 0.16 });
       attachOutlineShell(this.torsoMesh, 0.028 * owScale, inkCol, { botBias: 0.48 });
       if (this.beardMesh) attachOutlineShell(this.beardMesh, 0.020 * owScale, inkCol, { botBias: 0.20 });
-      if (this.hatGroup) {
-        const hatMeshes = [];
-        this.hatGroup.traverse((o) => { if (o.isMesh) hatMeshes.push(o); });
-        for (const hm of hatMeshes) attachOutlineShell(hm, 0.021 * owScale, inkCol, { botBias: 0.22 });
+      for (const grp of [this.hatGroup, this.hairGroup]) {
+        if (!grp) continue;
+        const meshes = [];
+        grp.traverse((o) => { if (o.isMesh) meshes.push(o); });
+        for (const hm of meshes) attachOutlineShell(hm, 0.021 * owScale, inkCol, { botBias: 0.22 });
       }
       if (shellOnly) {
         this.headMesh.layers.set(NOINK);
         this.torsoMesh.layers.set(NOINK);
         if (this.beardMesh) this.beardMesh.layers.set(NOINK);
         if (this.hatGroup) this.hatGroup.traverse((o) => { if (o.isMesh) o.layers.set(NOINK); });
+        if (this.hairGroup) this.hairGroup.traverse((o) => { if (o.isMesh) o.layers.set(NOINK); });
       }
     }
 
