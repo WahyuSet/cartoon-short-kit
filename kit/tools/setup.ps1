@@ -52,6 +52,11 @@ if (-not (Test-Path $threeDst)) {
   }
 }
 
+$gltfVendor = Join-Path $Kit "vendor\GLTFLoader.js"
+if (Test-Path $gltfVendor) {
+  Copy-Item $gltfVendor (Join-Path $P "web\lib\GLTFLoader.js") -Force
+}
+
 $toonVendor = Join-Path $Kit "vendor\toon.ts"
 if (-not (Test-Path $toonVendor)) {
   throw "Missing $toonVendor. Vendor toon.ts first."

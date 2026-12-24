@@ -70,22 +70,52 @@ const cloneRep = (tex, rx, ry) => {
 };
 
 /** Create a calibrated MeshStandardMaterial from a loaded PbrSet without mutating cached textures.
- *  Keep default rx=1, ry=1 for tbox()/boxGeo() which already scale UVs in metres! */
+ *  Keep default rx=1, ry=1 for tbox()/boxGeo() which already scale UVs in metres!
+ *  Set `stylized: true` for RicksClips matte painted 3D sets (gentle bump, zero glossy plastic/chrome shine). */
 export function pbrMat(set, opts = {}) {
   const rx = opts.rx ?? 1;
   const ry = opts.ry ?? 1;
-  const norm = opts.norm ?? 1.5;
+  const sty = Boolean(opts.stylized);
+  const norm = opts.norm ?? (sty ? 0.42 : 1.5);
   return new THREE.MeshStandardMaterial({
     map: cloneRep(set.map, rx, ry),
     normalMap: cloneRep(set.normalMap, rx, ry),
     normalScale: new THREE.Vector2(norm, norm),
-    roughnessMap: cloneRep(set.roughnessMap, rx, ry),
-    roughness: opts.rough ?? 1.0,
-    metalness: opts.metal ?? 0.0,
+    roughnessMap: sty ? null : cloneRep(set.roughnessMap, rx, ry),
+    roughness: opts.rough ?? (sty ? 0.94 : 1.0),
+    metalness: opts.metal ?? (sty ? 0.04 : 0.0),
     color: opts.color ?? '#ffffff',
-    envMapIntensity: opts.env ?? 0.62,
+    envMapIntensity: opts.env ?? (sty ? 0.30 : 0.62),
     side: opts.side ?? THREE.FrontSide,
   });
+}
+
+/** Convert any 3D mesh/group (e.g. loaded .glb asset) into RicksClips matte stylized PBR (soft bump, low shine). */
+export function stylizePbr(obj, opts = {}) {
+  const maxNorm = opts.maxNorm ?? 0.45;
+  const minRough = opts.minRough ?? 0.78;
+  const maxMetal = opts.maxMetal ?? 0.14;
+  const envI = opts.env ?? 0.32;
+  const patch = (m) => {
+    if (!m || !m.isMeshStandardMaterial) return;
+    if (m.normalScale) {
+      m.normalScale.x = Math.min(m.normalScale.x, maxNorm);
+      m.normalScale.y = Math.min(m.normalScale.y, maxNorm);
+    }
+    const isEmissive = m.emissive && (m.emissive.r + m.emissive.g + m.emissive.b) > 0.01 && (m.emissiveIntensity ?? 1) > 0.01;
+    if (!isEmissive) {
+      m.roughness = Math.max(m.roughness ?? 0.5, minRough);
+      m.metalness = Math.min(m.metalness ?? 0, maxMetal);
+    }
+    m.envMapIntensity = Math.min(m.envMapIntensity ?? 1.0, envI);
+    m.needsUpdate = true;
+  };
+  obj.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    if (Array.isArray(o.material)) o.material.forEach(patch);
+    else patch(o.material);
+  });
+  return obj;
 }
 
 /** Tag a PBR mesh or group onto PBR_LAYER (NOINK) for Mode D so InkPass skips it while keeping depth occlusion. */

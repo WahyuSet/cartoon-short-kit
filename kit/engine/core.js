@@ -7,6 +7,7 @@ import * as B from './build.js';
 import * as Shade from './shade.js';
 import * as CardShade from './cardshade.js';
 import * as PBR from './pbr.js';
+import * as GLTF from './gltf.js';
 import * as Lights from './lights.js';
 import * as Motion from './motion.js';
 import * as Actor3DMod from './actor3d.js';
@@ -41,7 +42,7 @@ const _prevVP = new THREE.Matrix4();
 camera.layers.enable(NOINK);
 
 const renderMode = (story.RENDER_MODE || 'A').toUpperCase();
-const lightStyle = story.LIGHT_STYLE === 'classic' ? 'classic' : 'bright';
+const lightStyle = story.LIGHT_STYLE === 'ricks' ? 'ricks' : story.LIGHT_STYLE === 'classic' ? 'classic' : 'bright';
 const post = new PostPipeline(renderer, scene, camera, {
   width: W,
   height: H,
@@ -198,7 +199,7 @@ class Card {
 
 const litCards = [], unlitCards = [], squareFxCards = [];
 const getCard = (pool, i, opts) => pool[i] || (pool[i] = new Card(opts));
-const actor3dPool = new Actor3DMod.Actor3DPool(scene, { T, renderMode });
+const actor3dPool = new Actor3DMod.Actor3DPool(scene, { T, renderMode, lightStyle });
 
 // ---------- PBR env cache (Mode D & Mode B) ----------
 const pbrEnvCache = new Map();
@@ -385,10 +386,11 @@ function drawCards(actors, fxs, cam, L) {
 // ---------- bootstrap world (sync or async, e.g. PBR texture pack loading) ----------
 const ctx = {
   THREE, scene, renderer, camera,
-  T, P, B, Shade, CardShade, PBR, Lights, Motion, Actor3D: Actor3DMod,
+  T, P, B, Shade, CardShade, PBR, GLTF, Lights, Motion, Actor3D: Actor3DMod,
   NOINK, renderMode, scale, width: W, height: H,
   sky, sun, hemi, rimLight, post,
   add: B.add, tbox: B.tbox, strut: B.strut, twoTone: Shade.twoTone,
+  loadGLB: GLTF.loadGLB, loadGLBPack: GLTF.loadGLBPack,
   buildProp3D: (kind) => Actor3DMod.buildProp3D(kind, renderMode),
 };
 
@@ -468,7 +470,7 @@ function renderShotState(S, f, outputTarget = null) {
   const D = typeof story.dofAt === 'function' ? story.dofAt(f, S.id) : { focus: 10, cInf: 0 };
   const debug = window.DEBUG_E ? 1 : window.DEBUG_ND ? 2 : 0;
   const aoCfg = story.SSAO_OPTIONS === false ? { strength: 0 } : (story.SSAO_OPTIONS || {});
-  const defaultAo = lightStyle === 'classic' ? (renderMode === 'A' ? 0.32 : 0.48) : 0.24;
+  const defaultAo = lightStyle === 'ricks' ? 0 : lightStyle === 'classic' ? (renderMode === 'A' ? 0.32 : 0.48) : 0.24;
   const aoStrength = aoCfg.strength ?? L.aoStrength ?? defaultAo;
   const motionBlur = debug === 0 ? computeMotionBlur(S, f, C) : null;
   post.render({

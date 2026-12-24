@@ -67,11 +67,13 @@ const findSharedPbrDir = () => {
   return null;
 };
 const sharedPbrDir = findSharedPbrDir();
+const sharedAssetsDir = sharedPbrDir ? path.resolve(sharedPbrDir, '..', 'assets') : null;
 
 const MIME = {
   '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html',
   '.css': 'text/css', '.json': 'application/json', '.png': 'image/png',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp',
+  '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream',
 };
 
 const safeResolve = (baseDir, relPath) => {
@@ -99,10 +101,15 @@ const srv = http.createServer((q, s) => {
   let p = safeResolve(root, rel);
   if (!p) { s.writeHead(403); return s.end(); }
 
-  // Zero-copy /pbr/* route: project web/pbr/ overrides kit/vendor/pbr/.
+  // Zero-copy /pbr/* & /assets/* routes: project web/ overrides kit/vendor/.
   if ((!fs.existsSync(p) || fs.statSync(p).isDirectory()) && rel.startsWith('/pbr/') && sharedPbrDir) {
     const pbrSub = rel.slice('/pbr'.length);
     const shared = safeResolve(sharedPbrDir, pbrSub);
+    if (!shared) { s.writeHead(403); return s.end(); }
+    p = shared;
+  } else if ((!fs.existsSync(p) || fs.statSync(p).isDirectory()) && rel.startsWith('/assets/') && sharedAssetsDir && fs.existsSync(sharedAssetsDir)) {
+    const assetSub = rel.slice('/assets'.length);
+    const shared = safeResolve(sharedAssetsDir, assetSub);
     if (!shared) { s.writeHead(403); return s.end(); }
     p = shared;
   }

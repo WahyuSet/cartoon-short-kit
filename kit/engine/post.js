@@ -69,9 +69,32 @@ export const GRADES_BRIGHT = {
   },
 };
 
+export const GRADES_RICKS = {
+  day: {
+    ky: [0, 0.095, 0.265, 0.56, 0.81, 0.935, 1],
+    sat: [1.04, 1.12, 1.04],
+    tintS: [0.008, 0.002], tintM: [0, 0], tintH: [0.004, 0],
+    vig: [0.08, 0.50],
+  },
+  golden: {
+    ky: [0, 0.088, 0.24, 0.52, 0.79, 0.925, 1],
+    sat: [1.04, 1.14, 1.14],
+    tintS: [0.018, 0.002], tintM: [0, 0], tintH: [-0.011, 0.006],
+    vig: [0.16, 0.44],
+  },
+  night: {
+    ky: [0, 0.08, 0.22, 0.48, 0.76, 0.91, 1],
+    sat: [0.96, 1.04, 1.04],
+    tintS: [0.018, -0.004], tintM: [0.006, -0.001], tintH: [0.004, 0],
+    vig: [0.22, 0.42],
+  },
+};
+
+const gradeBankFor = (lightStyle) => (lightStyle === 'ricks' ? GRADES_RICKS : lightStyle === 'classic' ? GRADES : GRADES_BRIGHT);
+
 /** Linearly interpolate two 7-knot grade presets for smooth within-shot mood shifts. */
 export function lerpGradePreset(from, to, t, lightStyle = 'bright') {
-  const bank = lightStyle === 'classic' ? GRADES : GRADES_BRIGHT;
+  const bank = gradeBankFor(lightStyle);
   const a = bank[from] || bank.day;
   const b = bank[to] || bank.day;
   const u = Math.max(0, Math.min(1, t));
@@ -662,7 +685,7 @@ export class PostPipeline {
   }
 
   setGrade(lightMode, lightStyle = 'bright', gradeMix = null) {
-    const bank = lightStyle === 'classic' ? GRADES : GRADES_BRIGHT;
+    const bank = gradeBankFor(lightStyle);
     let p, cacheKey;
     if (gradeMix && gradeMix.from && gradeMix.to) {
       const t = Math.max(0, Math.min(1, gradeMix.t ?? 0));

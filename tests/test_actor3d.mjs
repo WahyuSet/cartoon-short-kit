@@ -15,8 +15,8 @@ registerHooks({
 });
 
 const THREE = await import(threeUrl);
-const { Actor3D, Actor3DPool, ARM_POSES, HAIR_STYLES, isHairStyle, blendArm, buildHat3D, buildProp3D } = await import('../kit/engine/actor3d.js');
-const { M } = await import('../kit/engine/motion.js');
+const { Actor3D, Actor3DPool, ARM_POSES, HAIR_STYLES, isHairStyle, blendArm, buildHat3D, buildProp3D, solveLegIK, solveArmIK } = await import('../kit/engine/actor3d.js');
+const { M, walkCycle } = await import('../kit/engine/motion.js');
 const { NOINK } = await import('../kit/engine/ink.js');
 
 const countMeshes = (obj) => {
@@ -48,10 +48,12 @@ test('Actor3D builds valid 3D mesh hierarchy (noodle default + tube option + Mod
   assert.ok(size.y > 1.5 && size.y < 2.2, `unexpected 3D actor height: ${size.y}`);
   actor.dispose();
 
-  // Mode B automatically attaches uniform BackSide outline shells to head, torso, and hat
-  const modeB = new Actor3D({ jacket: '#faf8f4', hat: 'tophat' }, { renderMode: 'B' });
+  // Mode B automatically attaches uniform BackSide outline shells + soft-globe emissiveMap lift
+  const modeB = new Actor3D({ jacket: '#218a77', vCollar: '#c8342a', ribHem: '#c9942a', hat: 'beanie', hatCol: '#dca028', hair: '#2b1c17', bangs: 'wavy' }, { renderMode: 'B' });
   assert.ok(modeB.headMesh.children.length >= 1, 'Mode B head must have BackSide outline shell');
   assert.ok(modeB.torsoMesh.children.length >= 1, 'Mode B torso must have BackSide outline shell');
+  assert.ok(modeB.hatGroup && countMeshes(modeB.hatGroup) >= 4, 'beanie dome+cuff + outline shells');
+  assert.ok(modeB.headMesh.material.emissiveIntensity > 0.2 && modeB.headMesh.material.emissiveMap === modeB.headTex, 'Mode B head uses soft-globe emissiveMap lift');
   modeB.dispose();
 
   // Classic sleeved tube limbStyle remains supported
@@ -173,4 +175,84 @@ test('Actor3DPool reuses rig instances by id and animates walk & sit states', ()
 
   pool.dispose();
   assert.equal(pool.actors.size, 0);
+});
+
+test('Actor3D 2-bone leg IK lands feet accurately with zero foot-skating during stance', () => {
+  const actor = new Actor3D({ jacket: '#2e5d9e', hat: 'flatcap' }, { renderMode: 'A', lightStyle: 'ricks' });
+  assert.equal(actor.defaultFaceStyle, 'classic');
+  assert.ok(actor.headMesh.children.length >= 1, 'lightStyle=ricks should attach weighted plum outline shell');
+
+  // Verify RicksClips 3.5 HH adult proportions (legs ~1.4 HH)
+  const hh = 2 * actor.build.headR * actor.build.headSy;
+  const legRatio = actor.build.legLen / hh;
+  assert.ok(legRatio >= 1.35 && legRatio <= 1.50, `expected leg/HH ~1.41, got ${legRatio.toFixed(2)}`);
+
+  // Explicit footL / footR IK accuracy (< 2 mm error for reachable targets)
+  const targetL = [-0.14, 0.14, 0.22];
+  const targetR = [0.12, 0.06, -0.18];
+  actor.applyState({ footL: targetL, footR: targetR });
+  actor.root.updateMatrixWorld(true);
+  const posL = new THREE.Vector3();
+  const posR = new THREE.Vector3();
+  actor.legL.foot.getWorldPosition(posL);
+  actor.legR.foot.getWorldPosition(posR);
+  assert.ok(posL.distanceTo(new THREE.Vector3(...targetL)) < 0.002, `footL IK error too high: ${posL.toArray()}`);
+  assert.ok(posR.distanceTo(new THREE.Vector3(...targetR)) < 0.002, `footR IK error too high: ${posR.toArray()}`);
+
+  // Zero foot-skating across stance frames (left stance occurs while phase in 0.25..0.75)
+  const stepLen = 0.56;
+  const speed = 1.4;
+  const stanceWorldZs = [];
+  const stanceWorldYs = [];
+  for (let f = 8; f <= 16; f++) {
+    const w = walkCycle(f, 0, speed, stepLen, 30);
+    // Ensure we sample purely inside left leg stance (uL = phase - 0.25 in 0..0.5)
+    const uL = ((w.phase - 0.25) % 1 + 1) % 1;
+    if (uL > 0.05 && uL < 0.45) {
+      actor.applyState({ x: 0, y: 0, z: w.dist, mode: 'march', walkPhase: w.phase, stepLen: w.stepLen });
+      actor.root.updateMatrixWorld(true);
+      const wp = new THREE.Vector3();
+      actor.legL.foot.getWorldPosition(wp);
+      stanceWorldZs.push(wp.z);
+      stanceWorldYs.push(wp.y);
+    }
+  }
+  assert.ok(stanceWorldZs.length >= 4, 'expected multiple frames inside left stance');
+  const zSpread = Math.max(...stanceWorldZs) - Math.min(...stanceWorldZs);
+  const yMax = Math.max(...stanceWorldYs);
+  assert.ok(zSpread < 0.003, `expected zero foot-skating (zSpread < 3mm), got ${(zSpread * 1000).toFixed(2)}mm`);
+  assert.ok(Math.abs(yMax - actor._footSoleY) < 0.003, `planted foot lifted off ground: y=${yMax}`);
+
+  // Direct solveLegIK sanity
+  const sol = solveLegIK(new THREE.Vector3(-0.1, 0.74, 0), [-0.1, 0.02, 0.25], 0.37, 0.35);
+  assert.ok(sol.hipRx < 0 && sol.kneeRx > 0 && Number.isFinite(sol.hipRz));
+  actor.dispose();
+});
+
+test('Actor3D 2-bone arm IK locks hand socket to local and world targets cleanly', () => {
+  const actor = new Actor3D({ jacket: '#c84b3e', hat: 'bowler' }, { renderMode: 'A', lightStyle: 'ricks' });
+  const localTgt = [0.22, 0.38, 0.34];
+  actor.applyState({ x: 1.5, y: 0, z: -2.0, yaw: 0.4, armTargetR: localTgt });
+  actor.root.updateMatrixWorld(true);
+  const handLocal = new THREE.Vector3();
+  actor.armR.socket.getWorldPosition(handLocal);
+  actor.bodyPivot.worldToLocal(handLocal);
+  assert.ok(handLocal.distanceTo(new THREE.Vector3(...localTgt)) < 0.002, `local arm IK error: ${handLocal.toArray()}`);
+
+  const worldTgt = [1.85, 1.15, -1.72];
+  actor.applyState({ x: 1.5, y: 0, z: -2.0, yaw: 0.4, armTargetR: { world: worldTgt } });
+  actor.root.updateMatrixWorld(true);
+  const handWorld = new THREE.Vector3();
+  actor.armR.socket.getWorldPosition(handWorld);
+  assert.ok(handWorld.distanceTo(new THREE.Vector3(...worldTgt)) < 0.002, `world arm IK error: ${handWorld.toArray()}`);
+
+  const ik = solveArmIK(new THREE.Vector3(0.2, 0.48, 0), [0.25, 0.35, 0.32], 0.27, 0.25, 1);
+  assert.ok(ik.qShoulder.isQuaternion && ik.qElbow.isQuaternion);
+
+  // outline='shell' moves head & torso to NOINK for pure Blender Solidify outlines
+  const shellActor = new Actor3D({ jacket: '#2e5d9e', outline: 'shell' }, { renderMode: 'A', lightStyle: 'ricks' });
+  assert.equal(shellActor.headMesh.layers.isEnabled(NOINK), true);
+  assert.equal(shellActor.torsoMesh.layers.isEnabled(NOINK), true);
+  shellActor.dispose();
+  actor.dispose();
 });

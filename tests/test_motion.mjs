@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  deg, clamp, lerp, lerp3, ramp, dist3, q, M, spline, camFromKeys, lerpCam, camTrack, lerpDof, idle, blinkAt, walk,
-  idle3D, reactPop, lungeAnim, laughAnim, talkAnim, lookDart, beatSwitch,
+  deg, clamp, lerp, lerp3, ramp, dist3, q, M, spline, camFromKeys, lerpCam, camTrack, lerpDof, idle, blinkAt, walk, walkCycle,
+  idle3D, idleRicks, reactPop, lungeAnim, laughAnim, talkAnim, lookDart, beatSwitch,
 } from '../kit/engine/motion.js';
 
 test('scalar, degree, distance, and ramp guards', () => {
@@ -160,4 +160,11 @@ test('cinematic camera speed-ramp easings, lookPath, fovKick, bank, camTrack, an
   const bl = lerpCam(k0, tr, 0.5);
   assert.equal(bl.fov, 39);
   assert.equal(bl.roll, -1);
+
+  const wc = walkCycle(30, 0, 1.12, 0.56, 30);
+  assert.ok(Math.abs(wc.dist - 1.12) < 1e-6);
+  assert.ok(Math.abs(wc.phase) < 1e-6 || Math.abs(wc.phase - 1) < 1e-6);
+  assert.equal(wc.stepLen, 0.56);
+  const ir = idleRicks(15, 2);
+  assert.ok(Math.abs(ir.bob) <= 0.004 && Math.abs(ir.bodyTilt) <= 0.01);
 });

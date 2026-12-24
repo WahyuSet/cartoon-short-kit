@@ -116,3 +116,24 @@ test('lights.js lerpLight/lerpLook and post.js lerpGradePreset smoothly interpol
   assert.ok(postSrc.includes('uniform float uSatMul;'), 'post.js FINAL_FRAG must declare uSatMul');
   assert.ok(coreSrc.includes('satMul: L.satMul ?? S.satMul ?? 1.0'), 'core.js must forward satMul to post.render');
 });
+
+test('lights.js & post.js ricks preset enforces zero SSAO, backlit golden sunset, and night rim shutoff', () => {
+  const rd = Lights.getLightPreset('day', 'ricks');
+  const rg = Lights.getLightPreset('golden', 'ricks');
+  const rn = Lights.getLightPreset('night', 'ricks');
+  assert.equal(rd, Lights.LIGHTS_RICKS.day);
+  assert.equal(rd.aoStrength, 0);
+  assert.equal(rg.aoStrength, 0);
+  assert.equal(rn.aoStrength, 0);
+  assert.ok(rd.az >= 50 && rd.az <= 75, 'ricks day sun should be oblique side-back (50..75 deg)');
+  assert.ok(rg.az <= 15 && rg.el <= 12, 'ricks golden sun should be low backlit');
+  assert.equal(rg.actorShadow, true, 'ricks golden should cast long figure shadows');
+  assert.equal(rn.charTint[2], 1.0, 'ricks night must keep golden rim OFF');
+  assert.equal(Lights.getLookPreset('day', 'ricks'), Lights.LOOK_RICKS.day);
+
+  const mid = Lights.lerpLight('day', 'golden', 0.5, 'ricks');
+  assert.ok(mid.look && mid.gradeMix && mid.gradeMix.from === 'day' && mid.gradeMix.to === 'golden');
+  const gMid = Post.lerpGradePreset('day', 'golden', 0.5, 'ricks');
+  assert.equal(gMid.ky.length, 7);
+  assert.ok(Post.GRADES_RICKS.day.vig[0] <= 0.10);
+});

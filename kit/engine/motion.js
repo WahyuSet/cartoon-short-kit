@@ -128,6 +128,23 @@ export const walk = (f, f0, speed = 1.1, stride = 0.8) => {
   return { dist: t * speed, phase: (t * speed / (2 * stride)) % 1 };
 };
 
+/** Foot-planted walk cycle synced to Actor3D analytical 2-bone leg IK (zero foot skating during stance).
+ *  Use: const w = walkCycle(f, f0, 1.4, 0.56); actor = { z: z0 + w.dist, walkPhase: w.phase, stepLen: w.stepLen, mode: 'march' } */
+export const walkCycle = (f, f0, speed = 1.4, stepLen = 0.56, fps = 30) => {
+  const t = Math.max(0, f - f0) / fps;
+  const dist = t * speed;
+  const phase = stepLen > 0 ? (dist / (2 * stepLen)) % 1 : 0;
+  return { dist, phase, stepLen };
+};
+
+/** Calm RicksClips-style hold pose (near-still per motion.md with micro weight shift only — zero frantic spring bobbing). */
+export const idleRicks = (f, seed = 1) => ({
+  bob: 0.003 * Math.sin((f + seed * 11) * 0.08),
+  bodyTilt: 0.008 * Math.sin((f + seed * 7) * 0.035),
+  headTilt: 0.012 * Math.sin((f + seed * 5) * 0.028 + 1),
+  headPitch: 0.006 * Math.sin((f + seed * 9) * 0.04 + 0.5),
+});
+
 /** Lively 3D idle breathing, gentle sway, and shoulder pulse (visible at 3D metre scale). */
 export const idle3D = (f, seed = 1, energy = 1) => ({
   bob: 0.018 * energy * Math.sin((f + seed * 11) * 0.12),

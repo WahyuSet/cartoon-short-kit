@@ -49,7 +49,8 @@ const TWO_TONE = /* glsl */ `
   float facing = max( dot( geometryNormal, geometryViewDir ), 0.0 );
   float fres = pow( clamp( 1.0 - facing, 0.0, 1.0 ), 2.6 ) * ( 0.35 + 0.65 * clamp( dot( geometryNormal, upV ) * 0.5 + 0.5, 0.0, 1.0 ) );
   vec3 alb = max( mix( vec3( dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ), diffuseColor.rgb, uSat ), 0.0 );
-  vec3 effShade = max( uShadeCol, vec3( SHADE_FLOOR ) );
+  vec3 softShade = max( uShadeCol, lit * vec3( 0.92, 0.90, 0.97 ) );
+  vec3 effShade = mix( uShadeCol, softShade, SHADE_FLOOR );
   reflectedLight.directDiffuse = alb * ( mix( effShade, lit, sunTerm ) * skyK + uBounce * facing * clamp( 1.0 - dot( geometryNormal, upV ), 0.0, 1.0 ) * ( 1.0 - sunTerm ) )
     + uShadeLift * LIFT_K * ( 1.0 - sunTerm ) + uRimCol * fres * LIFT_K;
   reflectedLight.indirectDiffuse = vec3( 0.0 );

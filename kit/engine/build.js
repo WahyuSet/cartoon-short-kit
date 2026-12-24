@@ -1,6 +1,7 @@
 // Geometry helpers, world-scaled UV boxes, 3D struts, static Batch merger, and camera sight-line culling.
 // Zero external BufferGeometryUtils dependency.
 import * as THREE from './lib/three.module.js';
+import { NOINK } from './ink.js';
 
 export const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -470,4 +471,115 @@ export const building3D = (opts = {}) => {
 
   if (parent) parent.add(g);
   return g;
+};
+
+/** Soft rounded storybook 3D tree (smooth clustered spheres — zero blocky icosahedron facets, RicksClips style). */
+export const storyTree3D = (opts = {}) => {
+  const {
+    height = 5.8,
+    radius = 1.85,
+    seed = 1,
+    trunkMat = new THREE.MeshLambertMaterial({ color: '#6b3b20' }),
+    foliageMat = new THREE.MeshLambertMaterial({ color: '#5eb43c' }),
+    foliageMatAlt = null,
+    parent = null,
+  } = opts;
+  const g = new THREE.Group();
+  const trunkH = height * 0.48;
+  add(new THREE.CylinderGeometry(radius * 0.11, radius * 0.18, trunkH, 10), trunkMat, 0, trunkH * 0.5, 0, g);
+  const puffs = [
+    [0, height * 0.74, 0, 0.72, 0],
+    [0.48, height * 0.62, 0.22, 0.56, 1],
+    [-0.48, height * 0.64, 0.18, 0.58, 0],
+    [0.14, height * 0.62, -0.46, 0.54, 1],
+    [-0.32, height * 0.60, -0.34, 0.50, 0],
+    [0.24, height * 0.84, 0.10, 0.48, 1],
+  ];
+  for (const [ox, oy, oz, kr, alt] of puffs) {
+    const m = add(new THREE.SphereGeometry(radius * kr, 18, 14), (alt && foliageMatAlt) ? foliageMatAlt : foliageMat, ox * radius, oy, oz * radius, g);
+    m.scale.set(1.05, 0.88, 1.05);
+  }
+  g.rotation.y = seed * 1.7;
+  if (parent) parent.add(g);
+  return g;
+};
+
+/** Additive volumetric light shaft / god-ray plane on NOINK (window beams, overhead workshop lamps). */
+export const lightShaft3D = (tex, opts = {}) => {
+  const { w = 2.0, h = 4.6, x = 0, y = 2.4, z = 0, rotX = 0, rotY = 0, rotZ = 0, crossed = false, parent = null } = opts;
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex, transparent: true, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false,
+  });
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.set(rotX, rotY, rotZ);
+  for (const ry of (crossed ? [0, Math.PI * 0.42] : [0])) {
+    const pl = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    pl.rotation.y = ry;
+    pl.layers.set(NOINK);
+    pl.userData.depthSkip = true;
+    pl.renderOrder = 3;
+    g.add(pl);
+  }
+  if (parent) parent.add(g);
+  return g;
+};
+
+const _instObj = new THREE.Object3D();
+const _instCol = new THREE.Color();
+
+/** GPU-instanced scatter helper (1 draw call for dozens/hundreds of rocks, pebbles, props, trees, or crowd silhouettes).
+ *  placements: Array<{ x, y?, z, rx?, ry?, rz?, s?, sx?, sy?, sz?, color? }> */
+export const scatterProps3D = (geo, mat, placements = [], opts = {}) => {
+  const count = placements.length;
+  const im = new THREE.InstancedMesh(geo, mat, Math.max(1, count));
+  im.count = count;
+  im.castShadow = opts.castShadow ?? true;
+  im.receiveShadow = opts.receiveShadow ?? true;
+  if (opts.noInk) im.layers.set(NOINK);
+  let hasColors = false;
+  for (let i = 0; i < count; i++) {
+    const p = placements[i];
+    _instObj.position.set(p.x ?? 0, p.y ?? 0, p.z ?? 0);
+    _instObj.rotation.set(p.rx ?? 0, p.ry ?? 0, p.rz ?? 0);
+    const s = p.s ?? 1;
+    _instObj.scale.set(p.sx ?? s, p.sy ?? s, p.sz ?? s);
+    _instObj.updateMatrix();
+    im.setMatrixAt(i, _instObj.matrix);
+    if (p.color !== undefined) {
+      im.setColorAt(i, _instCol.set(p.color));
+      hasColors = true;
+    }
+  }
+  im.instanceMatrix.needsUpdate = true;
+  if (hasColors && im.instanceColor) im.instanceColor.needsUpdate = true;
+  if (opts.parent) opts.parent.add(im);
+  return im;
+};
+
+/** GPU-instanced crossed grass / wildflower tuft scatter on NOINK (1 draw call for rich RicksClips meadow detail).
+ *  placements: Array<{ x, y?, z, ry?, s?, color? }> */
+export const scatterTufts3D = (tex, placements = [], opts = {}) => {
+  const w = opts.w ?? 0.55;
+  const h = opts.h ?? 0.42;
+  const p1 = new THREE.PlaneGeometry(w, h);
+  p1.translate(0, h * 0.48, 0);
+  const p2 = new THREE.PlaneGeometry(w, h);
+  p2.rotateY(Math.PI * 0.5);
+  p2.translate(0, h * 0.48, 0);
+  const geo = mergeGeos([p1, p2]);
+  p1.dispose();
+  p2.dispose();
+  const mat = new THREE.MeshLambertMaterial({
+    map: tex,
+    alphaTest: opts.alphaTest ?? 0.45,
+    side: THREE.DoubleSide,
+  });
+  return scatterProps3D(geo, mat, placements, {
+    castShadow: opts.castShadow ?? false,
+    receiveShadow: opts.receiveShadow ?? true,
+    noInk: true,
+    parent: opts.parent ?? null,
+  });
 };

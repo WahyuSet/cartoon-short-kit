@@ -132,13 +132,76 @@ export const LOOK_CLASSIC = {
   },
 };
 
+export const LIGHTS_RICKS = {
+  day: {
+    az: 62, el: 46,
+    lit: [1.38, 1.34, 1.24], shade: [0.46, 0.44, 0.54], lift: [0.04, 0.05, 0.09], lambert: 0.24, sideK: 0.88, term: 0.16,
+    charTint: [1.0, 0.98, 0.97], charShade: 0.90, charGrad: 0.06, bodyGrad: 0.16, sideTint: [0.92, 0.90, 0.96],
+    blob: [0.64, 0.63, 0.72], actorShadow: false,
+    top: '#238bf4', hor: '#b5d9fb', skyCurve: [0.0, 0.5, 0.6], fog: '#b8d9f8', fogNear: 34, fogFar: 230, sunDisc: '#000000',
+    sunCol: '#fff5e4', sunI: 2.85, sky: '#cde6ff', ground: '#b8a27c', hemiI: 0.65,
+    pbrHemiI: 0.78, pbrSunI: 3.1,
+    rimCol: '#dceeff', rimI: 0.35, toonRim: [0.10, 0.14, 0.20],
+    aoStrength: 0, aoRadius: 0.48, aoTint: [0.34, 0.36, 0.54],
+    bias: -0.0002, normalBias: 0.012,
+  },
+  golden: {
+    az: 8, el: 8,
+    lit: [1.55, 0.78, 0.34], shade: [0.22, 0.21, 0.42], lift: [0.05, 0.05, 0.16], lambert: 0.30, sideK: 0.82, term: 0.08,
+    charTint: [1.0, 0.80, 0.56], charShade: 0.86, charGrad: 0.09, bodyGrad: 0.24, sideTint: [0.85, 0.80, 0.96],
+    blob: [0.72, 0.70, 0.88], actorShadow: true,
+    top: '#6e5296', hor: '#ffc882', skyCurve: [0.05, 0.6, 1.0], fog: '#f2b88a', fogNear: 24, fogFar: 185, sunDisc: '#ffd09c',
+    sunCol: '#ffb060', sunI: 4.8, sky: '#deb4bc', ground: '#8c6a5e', hemiI: 0.54,
+    pbrHemiI: 0.62, pbrSunI: 3.7,
+    rimCol: '#ffd08a', rimI: 1.25, toonRim: [0.46, 0.26, 0.10],
+    aoStrength: 0, aoRadius: 0.52, aoTint: [0.28, 0.22, 0.42],
+    bias: -0.00045, normalBias: 0.022,
+  },
+  night: {
+    az: 128, el: 34,
+    lit: [0.46, 0.54, 0.96], shade: [0.13, 0.15, 0.33], lift: [0.02, 0.03, 0.09], lambert: 0.36, sideK: 0.80, term: 0.16,
+    charTint: [0.84, 0.88, 1.0], charShade: 0.86, charGrad: 0.08, bodyGrad: 0.20, sideTint: [0.74, 0.78, 1.0],
+    blob: [0.46, 0.48, 0.64], actorShadow: false,
+    top: '#101838', hor: '#2c3f74', skyCurve: [0.0, 0.55, 0.85], fog: '#182042', fogNear: 14, fogFar: 135, sunDisc: '#000000',
+    sunCol: '#a8c2f0', sunI: 1.45, sky: '#405290', ground: '#2a2438', hemiI: 0.44,
+    pbrHemiI: 0.48, pbrSunI: 1.75,
+    rimCol: '#7eb2ff', rimI: 0.75, toonRim: [0.14, 0.22, 0.38],
+    aoStrength: 0, aoRadius: 0.56, aoTint: [0.18, 0.20, 0.38],
+    bias: -0.0003, normalBias: 0.016,
+  },
+};
+
+export const LOOK_RICKS = {
+  day: {
+    sky: { c: ['#b8dcfa', '#8ec8f8', '#5aaaf2', '#3590e8', '#1d7be0'], e: [0, 3, 8, 16, 40] },
+    water: { near: '#2db8d0', mid: '#2092c8', far: '#1e69b5', crest: '#dcf9ff', trough: '#145896', glint: '#ffffff', shade: [0.54, 0.62, 0.78] },
+    cloud: { lit: '#fffcf7', mid: '#e4ecf9', shade: '#c5cde8' },
+    bounce: [0.025, 0.02, 0.01],
+    sat: 1.12,
+  },
+  golden: {
+    sky: { c: ['#ffc67e', '#f7ae78', '#e8967c', '#c48490', '#866b96'], e: [0, 4, 10, 20, 40] },
+    water: { near: '#203c72', mid: '#38629a', far: '#d6a68e', crest: '#dfa68a', trough: '#182c54', glint: '#ffe4b4', shade: [0.44, 0.48, 0.74] },
+    cloud: { lit: '#ffd8ae', mid: '#f2a490', shade: '#b092c6' },
+    bounce: [0.04, 0.025, 0.01],
+    sat: 1.12,
+  },
+  night: {
+    sky: { c: ['#2c3f74', '#22315f', '#1a264d', '#141e40', '#101838'], e: [0, 4, 10, 22, 42] },
+    water: { near: '#162b52', mid: '#112244', far: '#203460', crest: '#7490c2', trough: '#0c1830', glint: '#dceaff', shade: [0.26, 0.32, 0.52] },
+    cloud: { lit: '#526490', mid: '#3d4c72', shade: '#283456' },
+    bounce: [0.01, 0.015, 0.035],
+    sat: 1.02,
+  },
+};
+
 export function getLightPreset(modeName, style = 'bright') {
-  const bank = style === 'classic' ? LIGHTS_CLASSIC : LIGHTS;
+  const bank = style === 'ricks' ? LIGHTS_RICKS : style === 'classic' ? LIGHTS_CLASSIC : LIGHTS;
   return bank[modeName] || bank.day;
 }
 
 export function getLookPreset(modeName, style = 'bright') {
-  const bank = style === 'classic' ? LOOK_CLASSIC : LOOK;
+  const bank = style === 'ricks' ? LOOK_RICKS : style === 'classic' ? LOOK_CLASSIC : LOOK;
   return bank[modeName] || bank.day;
 }
 

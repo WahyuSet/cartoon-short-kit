@@ -999,3 +999,186 @@ export function contactBlobTex(rgb = [0.62, 0.58, 0.58]) {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+
+// ---------------- RicksClips3000 Hand-Painted Clean Flat Texture Pack ----------------
+
+/** Bright sunlit golden-honey wood planks (L* ~72-76, thin crisp #5a2204 gaps, sunlit bevel lip, subtle nails). */
+export const planksRicksHD = (key = 'rc_planks') => ctex(key, 1024, 1024, (g, r) => {
+  const boards = 8, bh = 1024 / boards;
+  const cols = ['#f3bd65', '#ebae52', '#f7c56e', '#e5a74d', '#f0b75d'];
+  g.fillStyle = '#f0b75d'; g.fillRect(0, 0, 1024, 1024);
+  for (let i = 0; i < boards; i++) {
+    const y = i * bh;
+    g.fillStyle = cols[i % cols.length]; g.fillRect(0, y, 1024, bh);
+    g.fillStyle = 'rgba(255,248,225,0.28)'; g.fillRect(0, y + 3, 1024, 5);
+    g.fillStyle = 'rgba(130,65,10,0.16)'; g.fillRect(0, y + bh - 6, 1024, 4);
+    g.strokeStyle = 'rgba(145,76,14,0.11)'; g.lineWidth = 2;
+    for (let s = 0; s < 3; s++) {
+      const sy = y + 18 + r() * (bh - 36);
+      g.beginPath(); g.moveTo(0, sy);
+      g.bezierCurveTo(340, sy + (r() - 0.5) * 8, 680, sy + (r() - 0.5) * 8, 1024, sy);
+      g.stroke();
+    }
+    g.fillStyle = '#5a2204'; g.fillRect(0, y, 1024, 4.5);
+    const jx = Math.floor((0.18 + ((i * 0.37) % 0.65)) * 1024);
+    g.fillRect(jx, y, 4, bh);
+    g.fillStyle = '#4a1d06';
+    for (const nx of [jx - 16, jx + 18]) {
+      g.beginPath(); g.arc(nx, y + bh * 0.28, 3.2, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(nx, y + bh * 0.72, 3.2, 0, Math.PI * 2); g.fill();
+    }
+  }
+});
+
+/** Clean warm limestone blocks (L* 65-73, thin crisp mortar, soft top bevel, subtle speckles). */
+export const stoneRicksHD = (key = 'rc_stone', palette = ['#e4d7c8', '#d8cab8', '#ece2d5', '#cfc1b0'], mortar = '#8b7b6e') =>
+  ctex(key, 1024, 1024, (g, r) => {
+    g.fillStyle = mortar; g.fillRect(0, 0, 1024, 1024);
+    const rows = 8, rh = 1024 / rows, cols = 4, bw = 1024 / cols;
+    for (let row = 0; row < rows; row++) {
+      const off = (row % 2) * (bw * 0.5);
+      for (let c = -1; c <= cols; c++) {
+        const x = c * bw + off, y = row * rh;
+        g.fillStyle = palette[(row * 5 + c + 12) % palette.length];
+        g.fillRect(x + 3.5, y + 3.5, bw - 7, rh - 7);
+        g.fillStyle = 'rgba(255,252,245,0.26)'; g.fillRect(x + 4, y + 4, bw - 8, 6);
+        g.fillStyle = 'rgba(95,80,70,0.14)'; g.fillRect(x + 4, y + rh - 9, bw - 8, 5);
+      }
+    }
+    for (let i = 0; i < 200; i++) {
+      g.fillStyle = r() > 0.5 ? 'rgba(255,250,242,0.22)' : 'rgba(105,92,82,0.14)';
+      g.fillRect(r() * 1024, r() * 1024, 3, 3);
+    }
+  });
+
+/** Pastel painted clapboard siding with crisp thin lap lines (aqua/cream/salmon). */
+export const clapboardRicksHD = (key = 'rc_aqua', base = '#a4cec8', lineCol = '#689396') =>
+  ctex(key, 512, 512, (g) => {
+    g.fillStyle = base; g.fillRect(0, 0, 512, 512);
+    const n = 14, h = 512 / n;
+    for (let i = 0; i < n; i++) {
+      const y = i * h;
+      g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.03)'; g.fillRect(0, y, 512, h);
+      g.fillStyle = 'rgba(255,255,255,0.22)'; g.fillRect(0, y + 2, 512, 3);
+      g.fillStyle = lineCol; g.fillRect(0, y, 512, 2.5);
+    }
+  });
+
+/** Warm clean terracotta/slate roof tiles with soft joints (no heavy black per-tile outline). */
+export const roofRicksHD = (key = 'rc_roof', base = '#df8a74', alt = '#cc7762', joint = '#a45746') =>
+  ctex(key, 512, 512, (g) => {
+    g.fillStyle = base; g.fillRect(0, 0, 512, 512);
+    const rows = 10, cols = 8, rh = 512 / rows, cw = 512 / cols;
+    for (let r = 0; r < rows; r++) {
+      const off = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c++) {
+        const x = c * cw + off, y = r * rh;
+        g.fillStyle = (r + c) % 3 === 0 ? alt : base; g.fillRect(x + 1, y + 1, cw - 2, rh - 2);
+        g.fillStyle = 'rgba(255,235,220,0.18)'; g.fillRect(x + 2, y + 2, cw - 4, 4);
+        g.strokeStyle = joint; g.lineWidth = 2.4;
+        g.beginPath(); g.moveTo(x, y + rh - 2); g.quadraticCurveTo(x + cw * 0.5, y + rh + 5, x + cw, y + rh - 2); g.stroke();
+      }
+    }
+  });
+
+/** Vibrant sunlit spring meadow grass with broad clean painterly patches. */
+export const grassRicksHD = () => ctex('rc_grass', 1024, 1024, (g, r) => {
+  g.fillStyle = '#89c742'; g.fillRect(0, 0, 1024, 1024);
+  for (let i = 0; i < 46; i++) {
+    const x = r() * 1024, y = r() * 1024, rad = 80 + r() * 170;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, r() > 0.45 ? 'rgba(176,226,90,0.34)' : 'rgba(90,164,44,0.28)');
+    gr.addColorStop(1, 'rgba(137,199,66,0)');
+    g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  for (let i = 0; i < 320; i++) {
+    const x = r() * 1024, y = r() * 1024;
+    g.fillStyle = r() > 0.5 ? 'rgba(82,150,36,0.35)' : 'rgba(196,236,112,0.35)';
+    g.beginPath(); g.ellipse(x, y, 5 + r() * 9, 2.5 + r() * 3, (r() - 0.5) * 0.5, 0, Math.PI * 2); g.fill();
+  }
+});
+
+/** Painterly turquoise-cerulean sea with sparse white wave crests. */
+export const waterRicksHD = () => ctex('rc_water', 1024, 1024, (g, r) => {
+  const gr = g.createLinearGradient(0, 0, 0, 1024);
+  gr.addColorStop(0, '#1e69b5'); gr.addColorStop(0.45, '#2092c8'); gr.addColorStop(1, '#2db8d0');
+  g.fillStyle = gr; g.fillRect(0, 0, 1024, 1024);
+  for (let i = 0; i < 24; i++) {
+    const y = r() * 1024, w = 140 + r() * 260, x = r() * 1024;
+    g.fillStyle = r() > 0.5 ? 'rgba(128,236,248,0.24)' : 'rgba(16,68,128,0.18)';
+    g.beginPath(); g.ellipse(x, y, w * 0.5, 10 + r() * 14, 0, 0, Math.PI * 2); g.fill();
+  }
+  g.lineCap = 'round';
+  for (let i = 0; i < 44; i++) {
+    const x = r() * 940 + 40, y = r() * 960 + 30, len = 36 + r() * 72;
+    g.strokeStyle = 'rgba(232,252,255,0.82)'; g.lineWidth = 3 + r() * 3;
+    g.beginPath(); g.moveTo(x - len * 0.5, y); g.quadraticCurveTo(x, y - 6 - r() * 5, x + len * 0.5, y); g.stroke();
+  }
+});
+
+/** Blue-violet reflective window glass with clean diagonal glints. */
+export const windowGlassRicksHD = () => ctex('rc_glass', 256, 256, (g) => {
+  const gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, '#6e79b2'); gr.addColorStop(1, '#92a2d4');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  g.fillStyle = 'rgba(230,244,255,0.52)';
+  g.beginPath(); g.moveTo(40, 0); g.lineTo(95, 0); g.lineTo(0, 125); g.lineTo(0, 70); g.closePath(); g.fill();
+  g.beginPath(); g.moveTo(135, 0); g.lineTo(165, 0); g.lineTo(0, 215); g.lineTo(0, 180); g.closePath(); g.fill();
+});
+
+/** Alpha-cutout hand-painted 2D grass blade tuft texture for InstancedMesh meadows. */
+export const grassTuftTex = () => ctex('rc_grass_tuft', 128, 128, (g) => {
+  g.clearRect(0, 0, 128, 128);
+  const blades = [
+    [64, 124, 24, 52, 34, 88, '#5ea228'], [64, 124, 42, 26, 48, 72, '#6eb630'],
+    [64, 124, 68, 14, 66, 68, '#84cc3e'], [64, 124, 90, 30, 82, 74, '#6eb630'],
+    [64, 124, 108, 56, 94, 90, '#589a24'],
+  ];
+  for (const [x0, y0, tx, ty, cx, cy, col] of blades) {
+    g.fillStyle = col; g.strokeStyle = '#366816'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(x0 - 8, y0); g.quadraticCurveTo(cx - 5, cy, tx, ty);
+    g.quadraticCurveTo(cx + 6, cy + 4, x0 + 8, y0); g.closePath(); g.fill(); g.stroke();
+  }
+});
+
+/** Alpha-cutout hand-painted wildflower cluster texture for InstancedMesh meadows. */
+export const flowerTuftTex = (petalCol = '#e84a3d') => ctex(`rc_fl_${petalCol}`, 128, 128, (g) => {
+  g.clearRect(0, 0, 128, 128);
+  g.strokeStyle = '#4e9122'; g.lineWidth = 6; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(64, 122); g.quadraticCurveTo(58, 86, 64, 52); g.stroke();
+  g.beginPath(); g.moveTo(64, 122); g.quadraticCurveTo(38, 92, 30, 68); g.stroke();
+  g.beginPath(); g.moveTo(64, 122); g.quadraticCurveTo(90, 94, 98, 72); g.stroke();
+  for (const [fx, fy, fr] of [[64, 44, 18], [30, 62, 13], [98, 66, 13]]) {
+    g.fillStyle = petalCol; g.strokeStyle = '#2d1c2e'; g.lineWidth = 3;
+    g.beginPath(); g.arc(fx, fy, fr, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.fillStyle = '#fff5b0'; g.beginPath(); g.arc(fx, fy, fr * 0.35, 0, Math.PI * 2); g.fill();
+  }
+});
+
+/** Soft additive volumetric light-shaft gradient texture (god-rays / window beams / lamp cones). */
+export const lightBeamTex = (rgb = '255,210,132', peak = 0.22) => ctex(`rc_beam_${rgb}_${peak}`, 256, 512, (g) => {
+  const gr = g.createLinearGradient(0, 0, 0, 512);
+  gr.addColorStop(0, `rgba(${rgb},${peak})`);
+  gr.addColorStop(0.55, `rgba(${rgb},${(peak * 0.44).toFixed(3)})`);
+  gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 512);
+  g.globalCompositeOperation = 'destination-in';
+  const hx = g.createLinearGradient(0, 0, 256, 0);
+  hx.addColorStop(0, 'rgba(255,255,255,0)'); hx.addColorStop(0.28, 'rgba(255,255,255,1)');
+  hx.addColorStop(0.72, 'rgba(255,255,255,1)'); hx.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = hx; g.fillRect(0, 0, 256, 512);
+});
+
+/** Layered painterly cartoon hearth/torch flame sprite texture. */
+export const fireRicksTex = () => ctex('rc_fire', 256, 256, (g) => {
+  g.clearRect(0, 0, 256, 256);
+  const tongue = (cx, by, w, h, col) => {
+    g.fillStyle = col; g.beginPath(); g.moveTo(cx - w, by);
+    g.bezierCurveTo(cx - w * 1.1, by - h * 0.55, cx - w * 0.25, by - h * 0.85, cx, by - h);
+    g.bezierCurveTo(cx + w * 0.25, by - h * 0.85, cx + w * 1.1, by - h * 0.55, cx + w, by);
+    g.closePath(); g.fill();
+  };
+  tongue(128, 240, 96, 175, '#ff5b14'); tongue(82, 240, 56, 130, '#ff6e1c');
+  tongue(176, 240, 58, 138, '#ff6e1c'); tongue(128, 240, 66, 136, '#ffa822');
+  tongue(128, 240, 38, 86, '#fff088');
+});
