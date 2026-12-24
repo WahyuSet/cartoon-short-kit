@@ -15,7 +15,7 @@ registerHooks({
 });
 
 const THREE = await import(threeUrl);
-const { bevelBox, cliffRock3D, pineTree3D, leafyTree3D, broadleafTree3D, coniferTree3D, building3D } = await import('../kit/engine/build.js');
+const { bevelBox, cliffRock3D, pineTree3D, leafyTree3D, broadleafTree3D, coniferTree3D, horizonHills3D, clouds3D, building3D } = await import('../kit/engine/build.js');
 const { NOINK } = await import('../kit/engine/ink.js');
 
 const assertFiniteGeo = (geo, label) => {
@@ -87,6 +87,29 @@ test('broadleafTree3D and coniferTree3D build flared-bark trunks + leaf/pine spr
     assert.ok(box.min.y >= -0.35 && box.min.y <= 0.05, `${name}: trunk base should ground near y=0 (got ${box.min.y})`);
     assert.ok(box.max.y >= minH, `${name}: expected height >= ${minH}, got ${box.max.y}`);
   }
+});
+
+test('horizonHills3D and clouds3D build 360-degree NOINK horizon rings and 3-tone visible sky clouds', () => {
+  const hills = horizonHills3D({ seed: 7 });
+  assert.equal(hills.isGroup, true);
+  assert.equal(hills.children.length, 3, 'horizonHills3D defaults to 3 layered depth rings');
+  for (const ring of hills.children) {
+    assert.equal(ring.isMesh, true);
+    assert.equal(ring.layers.isEnabled(NOINK), true);
+    assert.equal(ring.castShadow, false);
+    assert.equal(ring.material.vertexColors, true);
+    assert.equal(ring.material.fog, true);
+    assert.ok(ring.geometry.attributes.position.count > 1000);
+  }
+
+  const clouds = clouds3D({ count: 12, minRadius: 90, maxRadius: 140, minY: 16, maxY: 38 });
+  assert.equal(clouds.isMesh, true, 'clouds3D merges all puffy clusters into 1 draw call');
+  assert.equal(clouds.layers.isEnabled(NOINK), true);
+  assert.equal(clouds.userData.depthSkip, true);
+  assert.equal(clouds.material.vertexColors, true);
+  assert.equal(clouds.material.fog, false);
+  const cBox = new THREE.Box3().setFromObject(clouds);
+  assert.ok(cBox.min.y >= 10 && cBox.max.y <= 55, `clouds must sit in visible 10-26 deg sky window, got Y=[${cBox.min.y}, ${cBox.max.y}]`);
 });
 
 test('building3D builds stepped plinth, 3D windows/shutters, doorway, gabled overhang roof, and chimney', () => {

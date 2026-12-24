@@ -1432,6 +1432,194 @@ export const coniferTree3D = (opts = {}) => {
   return g;
 };
 
+// ---------- Panoramic Layered Horizon Hills & 3-Tone RicksClips Clouds (NOINK, Aerial Perspective Ready) ----------
+
+/** Build a 360-degree multi-ring undulating valley/mountain horizon (1-3 draw calls on NOINK, zero plastic sphere balls).
+ *  rings: Array<{ radius, baseY?, height, amp?, freq?, baseColor, crestColor, fog?: true }> */
+export const horizonHills3D = (opts = {}) => {
+  const {
+    center = [0, 0, 0],
+    seed = 1,
+    segs = 112,
+    rings = [
+      { radius: 82,  baseY: -4.0, height: 12.5, amp: 0.52, freq: 6, baseColor: '#4a8838', crestColor: '#7ec24e' },
+      { radius: 128, baseY: -5.0, height: 24.0, amp: 0.56, freq: 8, baseColor: '#4d826e', crestColor: '#7cb296' },
+      { radius: 178, baseY: -6.0, height: 38.0, amp: 0.62, freq: 10, baseColor: '#5c84b0', crestColor: '#90b6dc' },
+    ],
+    parent = null,
+  } = opts;
+
+  const g = new THREE.Group();
+  g.position.set(center[0] || 0, center[1] || 0, center[2] || 0);
+  const cBase = new THREE.Color(), cCrest = new THREE.Color(), cTmp = new THREE.Color();
+
+  rings.forEach((rk, ri) => {
+    const rad = rk.radius ?? 90;
+    const baseY = rk.baseY ?? -4;
+    const maxH = rk.height ?? 16;
+    const amp = rk.amp ?? 0.52;
+    const f1 = rk.freq ?? (6 + ri * 2);
+    const ph = seed * 2.13 + ri * 1.87;
+    cBase.set(rk.baseColor ?? '#558e4c');
+    cCrest.set(rk.crestColor ?? '#86c462');
+
+    const hProf = [];
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const w =
+        0.52 * Math.sin(a * f1 + ph) +
+        0.30 * Math.cos(a * (f1 * 2 - 1) - ph * 1.4) +
+        0.18 * Math.sin(a * (f1 * 3 + 2) + ph * 0.7);
+      const shaped = ri === 0 ? (0.52 + 0.48 * w) : Math.pow(Math.max(0.08, 0.52 + 0.48 * w), 1.18);
+      hProf.push(maxH * ((1 - amp) + amp * shaped));
+    }
+
+    const rows = [
+      { dr: -rad * 0.16, hk: 0.00, ck: 0.00 },
+      { dr: -rad * 0.05, hk: 0.64, ck: 0.46 },
+      { dr:  0.00,       hk: 1.00, ck: 1.00 },
+      { dr:  rad * 0.10, hk: 0.00, ck: 0.18 },
+    ];
+    const pos = [], nor = [], col = [];
+    const ringPts = rows.map((row) => {
+      const pts = [];
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const r = rad + row.dr;
+        const y = baseY + hProf[i] * row.hk;
+        cTmp.copy(cBase).lerp(cCrest, row.ck);
+        pts.push({ p: [Math.cos(a) * r, y, Math.sin(a) * r], c: [cTmp.r, cTmp.g, cTmp.b] });
+      }
+      return pts;
+    });
+
+    for (let r = 0; r < rows.length - 1; r++) {
+      for (let i = 0; i < segs; i++) {
+        const a = ringPts[r][i], b = ringPts[r][i + 1];
+        const c = ringPts[r + 1][i + 1], d = ringPts[r + 1][i];
+        const pushTri = (p1, p2, p3) => {
+          const e1x = p2.p[0] - p1.p[0], e1y = p2.p[1] - p1.p[1], e1z = p2.p[2] - p1.p[2];
+          const e2x = p3.p[0] - p1.p[0], e2y = p3.p[1] - p1.p[1], e2z = p3.p[2] - p1.p[2];
+          let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+          const nl = Math.hypot(nx, ny, nz) || 1;
+          nx /= nl; ny = Math.max(0.28, ny / nl); nz /= nl;
+          const nl2 = Math.hypot(nx, ny, nz) || 1;
+          nx /= nl2; ny /= nl2; nz /= nl2;
+          pos.push(...p1.p, ...p2.p, ...p3.p);
+          nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+          col.push(...p1.c, ...p2.c, ...p3.c);
+        };
+        pushTri(a, c, b);
+        pushTri(a, d, c);
+      }
+    }
+
+    const geo = _mkColorGeo(pos, nor, col);
+    const mat = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      fog: rk.fog ?? true,
+      side: THREE.DoubleSide,
+    });
+    const m = add(geo, mat, 0, 0, 0, g, { cast: false, receive: false });
+    m.layers.set(NOINK);
+  });
+
+  if (parent) parent.add(g);
+  return g;
+};
+
+/** Build a 360-degree RicksClips 3-tone puffy cumulus cloud deck positioned right in the visible 10-26 deg sky band (1 draw call on NOINK).
+ *  Tint dynamically per mood in update() via `cloudMesh.material.color.set(K.cloud.lit)`. */
+export const clouds3D = (opts = {}) => {
+  const {
+    center = [0, 0, 0],
+    count = 22,
+    minRadius = 86,
+    maxRadius = 155,
+    minY = 15,
+    maxY = 40,
+    scale = 1.15,
+    litColor = '#ffffff',
+    midColor = '#eef4fc',
+    shadeColor = '#c5d2eb',
+    seed = 7,
+    parent = null,
+  } = opts;
+
+  const rng = mkRng(seed * 211 + 17);
+  const cLit = new THREE.Color(litColor);
+  const cMid = new THREE.Color(midColor);
+  const cShade = new THREE.Color(shadeColor);
+  const cTmp = new THREE.Color();
+
+  const rawSphere = new THREE.SphereGeometry(1, 12, 8);
+  const baseSphere = rawSphere.index ? rawSphere.toNonIndexed() : rawSphere;
+  const bp = baseSphere.attributes.position;
+  const bn = baseSphere.attributes.normal;
+
+  const pos = [], nor = [], col = [];
+  const puffRecipe = [
+    [ 0.0,  0.55,  0.0,  4.4, 2.5, 3.2],
+    [-4.0,  0.10,  0.4,  3.6, 2.0, 2.8],
+    [ 4.2,  0.15, -0.3,  3.8, 2.1, 2.9],
+    [-1.9,  1.65,  0.2,  3.1, 2.2, 2.5],
+    [ 1.9,  1.85, -0.2,  3.3, 2.4, 2.6],
+    [-6.6, -0.35,  0.2,  2.5, 1.4, 2.2],
+    [ 6.9, -0.30,  0.1,  2.6, 1.5, 2.2],
+  ];
+
+  for (let i = 0; i < count; i++) {
+    const ang = (i / count) * Math.PI * 2 + (rng() - 0.5) * (Math.PI / count) * 1.1;
+    const rad = minRadius + rng() * (maxRadius - minRadius);
+    const tier = i % 3;
+    const cy = tier === 0
+      ? (minY + rng() * (maxY - minY) * 0.36)
+      : tier === 1
+        ? (minY + (maxY - minY) * (0.34 + rng() * 0.34))
+        : (minY + (maxY - minY) * (0.64 + rng() * 0.36));
+    const cx = (center[0] || 0) + Math.cos(ang) * rad;
+    const cz = (center[2] || 0) + Math.sin(ang) * rad;
+    const sc = scale * (0.85 + rng() * 0.72) * (rad / 145);
+    const yaw = -ang + Math.PI * 0.5 + (rng() - 0.5) * 0.45;
+    const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
+
+    for (const [ox, oy, oz, rx, ry, rz] of puffRecipe) {
+      const jr = 0.88 + rng() * 0.24;
+      for (let v = 0; v < bp.count; v++) {
+        const pyRaw = bp.getY(v);
+        const pyFlat = pyRaw < 0 ? pyRaw * 0.52 : pyRaw;
+        const lx = (ox + bp.getX(v) * rx * jr) * sc;
+        const ly = (oy + pyFlat * ry * jr) * sc;
+        const lz = (oz + bp.getZ(v) * rz * jr) * sc;
+
+        const wx = cx + lx * cyaw - lz * syaw;
+        const wy = (center[1] || 0) + cy + ly;
+        const wz = cz + lx * syaw + lz * cyaw;
+
+        const hNorm = Math.max(0, Math.min(1, (ly / (3.4 * sc) + 0.38)));
+        if (hNorm < 0.36) cTmp.copy(cShade).lerp(cMid, hNorm / 0.36);
+        else cTmp.copy(cMid).lerp(cLit, (hNorm - 0.36) / 0.64);
+
+        pos.push(wx, wy, wz);
+        nor.push(bn.getX(v), bn.getY(v), bn.getZ(v));
+        col.push(cTmp.r, cTmp.g, cTmp.b);
+      }
+    }
+  }
+  rawSphere.dispose();
+  if (baseSphere !== rawSphere) baseSphere.dispose();
+
+  const geo = _mkColorGeo(pos, nor, col);
+  const mat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    fog: false,
+  });
+  const mesh = add(geo, mat, 0, 0, 0, parent, { cast: false, receive: false });
+  mesh.layers.set(NOINK);
+  mesh.userData.depthSkip = true;
+  return mesh;
+};
+
 // ---------- Precision Spatial Anchors, Surface Grounding, Hand-Follow & Clearance ----------
 const _spBox = new THREE.Box3();
 const _spBox2 = new THREE.Box3();
