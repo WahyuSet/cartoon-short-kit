@@ -107,34 +107,95 @@ def speech_segments(path: str, db: int = -35, mind: float = 0.12):
     return segs, D
 
 
+def _needs_whisper_retry(words: list[dict], script_text: str | None) -> bool:
+    """Detect Whisper hallucination loops / leading skips (e.g. 0-19s dropped on ID small + long prompt)."""
+    if not words:
+        return True
+    if words[0]["s"] > 3.0:
+        return True
+    if script_text:
+        expected = len(script_text.split())
+        if expected >= 6 and len(words) < expected * 0.60:
+            return True
+    return False
+
+
+def _pick_better_words(first: list[dict], retry: list[dict], script_text: str | None) -> list[dict]:
+    if not retry:
+        return first
+    if not first:
+        return retry
+    expected = len(script_text.split()) if script_text else 0
+
+    def score(ws: list[dict]) -> float:
+        early = 0.25 if ws[0]["s"] <= 3.0 else 0.0
+        if expected > 0:
+            cov = min(len(ws), expected) / expected
+            bloat = max(0.0, (len(ws) - expected * 1.4) / expected) * 0.5
+            return cov + early - bloat
+        return early + min(1.0, len(ws) / 100.0)
+
+    return retry if score(retry) > score(first) else first
+
+
 def whisper_words(path: str, model: str = "small", lang: str | None = None, prompt: str | None = None):
     try:
         from faster_whisper import WhisperModel
         m = WhisperModel(model, device="cpu", compute_type="int8")
-        kwargs = {"word_timestamps": True, "vad_filter": False}
-        if lang:
-            kwargs["language"] = lang
-        if prompt:
-            kwargs["initial_prompt"] = prompt
-        segs, _ = m.transcribe(path, **kwargs)
-        return [
-            {"w": w.word.strip(), "s": round(float(w.start), 3), "e": round(float(w.end), 3)}
-            for s in segs for w in (s.words or []) if w.word.strip()
-        ]
+
+        def run_fw(use_vad: bool, use_prompt: bool, cond_prev: bool) -> list[dict]:
+            kw = {
+                "word_timestamps": True,
+                "vad_filter": use_vad,
+                "condition_on_previous_text": cond_prev,
+            }
+            if lang:
+                kw["language"] = lang
+            if use_prompt and prompt:
+                kw["initial_prompt"] = prompt
+            segs, _ = m.transcribe(path, **kw)
+            return [
+                {"w": w.word.strip(), "s": round(float(w.start), 3), "e": round(float(w.end), 3)}
+                for s in segs for w in (s.words or []) if w.word.strip()
+            ]
+
+        words = run_fw(use_vad=False, use_prompt=True, cond_prev=True)
+        if _needs_whisper_retry(words, prompt):
+            first_s = words[0]["s"] if words else -1.0
+            print(
+                f"whisper pass 1 suspect (words={len(words)}, first_s={first_s:.2f}s); "
+                "retrying with vad_filter=True, condition_on_previous_text=False, no initial_prompt",
+                file=sys.stderr,
+            )
+            try:
+                retry = run_fw(use_vad=True, use_prompt=False, cond_prev=False)
+            except Exception:
+                retry = run_fw(use_vad=False, use_prompt=False, cond_prev=False)
+            words = _pick_better_words(words, retry, prompt)
+        return words
     except Exception:
         pass
     try:
         import whisper
-        kwargs = {"word_timestamps": True}
-        if lang:
-            kwargs["language"] = lang
-        if prompt:
-            kwargs["initial_prompt"] = prompt
-        r = whisper.load_model(model).transcribe(path, **kwargs)
-        return [
-            {"w": w["word"].strip(), "s": round(float(w["start"]), 3), "e": round(float(w["end"]), 3)}
-            for s in r["segments"] for w in s.get("words", []) if w.get("word", "").strip()
-        ]
+        m = whisper.load_model(model)
+
+        def run_oai(use_prompt: bool, cond_prev: bool) -> list[dict]:
+            kw = {"word_timestamps": True, "condition_on_previous_text": cond_prev}
+            if lang:
+                kw["language"] = lang
+            if use_prompt and prompt:
+                kw["initial_prompt"] = prompt
+            r = m.transcribe(path, **kw)
+            return [
+                {"w": w["word"].strip(), "s": round(float(w["start"]), 3), "e": round(float(w["end"]), 3)}
+                for s in r["segments"] for w in s.get("words", []) if w.get("word", "").strip()
+            ]
+
+        words = run_oai(use_prompt=True, cond_prev=True)
+        if _needs_whisper_retry(words, prompt):
+            retry = run_oai(use_prompt=False, cond_prev=False)
+            words = _pick_better_words(words, retry, prompt)
+        return words
     except Exception:
         return None
 

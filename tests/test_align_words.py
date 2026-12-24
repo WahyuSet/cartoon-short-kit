@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "kit", "tools")))
 from align_words import align_words, normalize_script_line, parse_script_lines
+from timing import _needs_whisper_retry, _pick_better_words
 
 
 class TestAlignWords(unittest.TestCase):
@@ -54,6 +55,18 @@ class TestAlignWords(unittest.TestCase):
             with open(md, "w", encoding="utf-8") as f:
                 f.write("# Judul\nFacts:\n- Fakta satu\n- Fakta dua\n\nParagraf narasi satu.\nParagraf narasi dua.\n")
             self.assertEqual(parse_script_lines(md), ["Paragraf narasi satu.", "Paragraf narasi dua."])
+
+    def test_whisper_auto_retry_heuristics(self):
+        script = "Mekanik ini sengaja membubut roda besi kereta sampai miring mengerucut dan meluncur mulus"
+        # Truncated hallucination-skip pass (4 words vs 13 expected, starts at 19.2s) triggers retry
+        bad = [{"w": "dan", "s": 19.2, "e": 19.5}, {"w": "meluncur", "s": 19.6, "e": 20.1}]
+        good = [{"w": w, "s": 0.1 + i * 0.25, "e": 0.3 + i * 0.25} for i, w in enumerate(script.split())]
+        self.assertTrue(_needs_whisper_retry(bad, script))
+        self.assertTrue(_needs_whisper_retry([], script))
+        self.assertTrue(_needs_whisper_retry([{"w": "Halo", "s": 3.5, "e": 3.9}], None))
+        self.assertFalse(_needs_whisper_retry(good, script))
+        self.assertEqual(_pick_better_words(bad, good, script), good)
+        self.assertEqual(_pick_better_words(good, bad, script), good)
 
 
 if __name__ == "__main__":
