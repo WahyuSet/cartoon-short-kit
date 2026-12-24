@@ -27,7 +27,8 @@ Otherwise ask one `AskUserQuestion` (or plain text): **"Where are you starting f
 ## Stage 2: 10 video ideas → Visual Mode Choice
 Give exactly 10 numbered ideas in one reply and ask the user to reply with a number (or "more"). Each idea gets:
 - **Title** (5–8 words, curiosity-driven).
-- **Hook line**: first spoken sentence, a paradox stated as fact.
+- **Cast (Hero vs. Skeptic)**: 1 concrete protagonist doing the weird action + 1 skeptic (boss, foreman, admiral, neighbor, king).
+- **Hook line**: first spoken sentence in **present tense** — the protagonist doing an absurd physical action right now (never *"In 1917..."* or *"Did you know..."*).
 - **The twist** in one line.
 - **Why it animates well**: 2–3 big visual moments.
 - **True or legend**: documented history, disputed account, or folklore (verify facts with web search before presenting anything as true).
@@ -42,14 +43,14 @@ Immediately after the user selects a topic, ask one concise `AskUserQuestion` (o
 At the same time confirm packaging defaults if not yet stated: **Subtitles** (`active-baris` default / `punch-1-3` / `punch-pop` / none) and **Watermark** — if `kit/channel.json` has an empty `watermarkText: ""`, explicitly ask the user for their channel handle (or confirm OFF) so they never accidentally get a watermark-free video when they expected one. Record the chosen `renderMode` in `work/PLAN.md`, `web/story.js`, and `meta.json`.
 
 ## Stage 3: Script (after topic & mode are chosen)
-Write spoken narration only (~3.7 words/s: 20 s ≈ 75 words, 30 s ≈ 110, 60 s ≈ 220):
-1. **Hook** (sentence 1, no setup): the absurd fact.
-2. **Setting** (1–2 lines): when, where, who, concrete detail.
-3. **Escalation** (2–4 beats, each bigger): others doubt/mock + one exaggeration joke.
-4. **Mystery / pivot**: "But when..." / "You see," / "Begini," introducing the real mechanism or everyday analogy.
-5. **Twist / payoff**: short, ironic, lands on the final word.
+Default voice: **Character-Driven Storytelling (RicksClips style)** — third-person **present tense** glued to **1 concrete protagonist** + **1 skeptic**, never a dry macro/textbook history summary (unless the user explicitly asks for documentary style). Write spoken narration only (~3.7 words/s: 20 s ≈ 75 words, 30 s ≈ 110, 60 s ≈ 220):
+1. **Action Hook (sentence 1, zero setup, present tense)**: Open mid-action on 1 specific person doing something absurd (*"A painter climbs a British warship and covers it in giant zebra stripes."* / *"Pria ini mengaduk semen, lalu menembok jendela kamarnya sendiri sampai gelap total."*). Never open with a year, *"Did you know..."*, or *"Tahun XXXX, masyarakat..."*.
+2. **Brief Context + Skeptic Micro-Dialogue (1–2 lines)**: Give the stakes in 1 crisp line, then have the skeptic (boss, admiral, foreman, neighbor) stare and drop **1 short quoted quip** (3–8 words: *"Mate, you can see that thing from space."* / *"Bang, kamu mau tinggal di gua?"*).
+3. **Stubborn Escalation / Mini-Demo (2–3 beats)**: The protagonist ignores them, doubles down with concrete physical details, or runs a tiny live test — include 1 deadpan exaggeration or disbelief reaction (optional second micro-quip like *"Wait, what?"* / *"Lho, kok bisa?"*).
+4. **Pivot + Everyday Analogy**: Bridge with *"You see,"* / *"Well,"* / *"Begini,"* / *"Masalahnya,"* and explain the real history, physics, or engineering trick using a **kid-simple everyday analogy** (*"like throwing a ball to a friend who's running"* — zero textbook jargon).
+5. **Real-World Payoff + Ironic Closer**: Cut back to the real outcome in action and land a short, deadpan punchline on the final word (*"Nobody's laughing at the stripes anymore."* / *"Sejak hari itu, nggak ada lagi yang ketawa."*).
 
-Write plain spoken prose (English or Indonesian), contractions, 8–15 words per sentence, numbers written as spoken words (so TTS pronounces them cleanly; `align_words.py` automatically compacts Indonesian numbers like `1932`, `20 ribu`, `50 km/jam` for screen subtitles). Never describe what the viewer already sees. Return the copyable script + word count + estimated length + one-paragraph visual plan + recording tips, and ask for the voiceover upload.
+Write tight conversational prose (English or Indonesian), contractions, **7–14 words per sentence**, zero encyclopedic/AI clichés (no *"Tahukah kamu"*, *"Fakta menariknya"*, *"Bukan tanpa alasan"*, *"In a world where..."*). Include **1–2 short quoted micro-dialogues** per script so characters actually speak and react on screen (single VO with a quick tone shift works cleanly with `timing.py` & `align_words.py`). Write numbers as spoken words (so TTS pronounces them cleanly; `align_words.py` automatically compacts Indonesian numbers like `1932`, `20 ribu`, `50 km/jam` for screen subtitles). Never describe what the viewer already sees. Return the copyable script + word count + estimated length + cast (**Protagonist + Skeptic**) + one-paragraph visual plan + recording/delivery tips, and ask for the voiceover upload.
 
 ## Stage 4: Build the video (after voiceover is uploaded)
 
@@ -69,8 +70,14 @@ Copies modular engine (`web/core.js`, `actor3d.js`, `lights.js`, `shade.js`, `ca
 ### 4.2 Shot Plan (`work/PLAN.md` before 3D code)
 Header notes `Render Mode: A | D | B` and `Resolution: 2K 1440x2560 (default)` (or `1080p` if requested). One row per shot: `frames | words | zone | light (day|golden|night) | shot size | camera move | rack-focus DOF | acting/props/FX | SFX`.
 - Frame 0 is already the hook image. Illustrate every sentence literally; props carry the jokes (*show, don't tell* — avoid giant yellow exposition signs).
-- **Narrow vertical 9:16 math:** `W_half = d * tan(hfov/2)`, `hfov = 2 * atan(tan(vfov/2) * 0.5625)`. At `fov 40°` and `d = 4 m`, total width is only `±0.8 m` — stage characters **in depth** (foreground prop → close MCU hero at ~4–5 m → bokeh landmark background).
-- Vary shot sizes & **3D camera depth angles**: `3/4 hook MCU → high-angle crane reveal → over-the-shoulder two-shot → low-angle hero push-in → prop insert CU → reaction CU → golden twist orbit + roll`. **Never** shoot perpendicular/flat against walls, shop counters, or facades — always angle cameras 25°–55° obliquely so vanishing-point lines and parallax read strongly in 3D!
+- **Narrow vertical 9:16 framing:** `W_half = d * tan(hfov/2)`, `hfov = 2 * atan(tan(vfov/2) * 0.5625)`. At `fov 40°` and `d = 4 m`, total width is only `±0.8 m` — stage characters **in depth** (foreground prop → hero → bokeh background). Frame **Reaction / Micro-Dialogue CU close (`2.2–3.4 m`, `fov 38–44°`)** with head & shoulders in the **upper-middle third** (clear of the bottom 440 px subtitle zone & top 210 px header) so eyes and `talkAnim` pop instantly on mobile; reserve `4.0–5.5 m` for full-body/two-shot MS.
+- **Beat-to-Camera Grammar (syncs directly with Stage 3 beats):**
+  - *Action Hook (detik 0):* **Tight 3/4 Action MCU (`2.5–3.5 m`)** on protagonist's hands/prop in foreground + face in midground (never open with a distant wide establishing shot).
+  - *Skeptic Micro-Dialogue:* **Hard cut** to **OTS** or **Tight Reaction CU (`2.2–3.0 m`, bokeh `cInf 12–16`)** obeying **180° eye-line matching** (if protagonist faces right, reverse-shot skeptic faces left), then **cut back** to the deadpan protagonist.
+  - *Escalation / Mini-Demo:* **3/4 Tracking (`camTrack`)**, **Prop Insert CU**, **Low-Angle Hero**, and **Snap-Zoom** (`fov 42° → 30°` in `6–10 f`) on shock/disbelief beats.
+  - *Pivot + Everyday Analogy:* **Whip-Pan / Crane Pull-Out** or cutaway to the context/analogy set.
+  - *Payoff + Ironic Closer:* **Wide/Medium Contrast Reveal** of the real outcome → **Slow Push-In / Orbit** on the final line.
+- **3D depth angle rule:** **Never** shoot perpendicular/flat against walls, shop counters, or facades — always angle cameras 25°–55° obliquely so vanishing-point lines and parallax read strongly in 3D!
 - Light moods: `day` (oblique 3/4 sun `az 58 / el 36`, crisp cast shadows + SSAO + subtle cool rim), `golden` (backlit low sun `az 12 / el 9`, warm orange rim), `night` (cool moonlight + crisp blue rim + warm local lanterns).
 
 ### 4.3 World (`web/world.js`) — Core Engine Files Stay Untouched
@@ -105,15 +112,17 @@ Author ONLY `web/world.js` (`export async function createWorld(ctx)`) and `web/s
 - 12 reusable `600x600` comic FX cards (`square: true` in `fxAt`): `fxSparkle`, `fxQuestion`, `fxSweat`, `fxCoin`, `fxBill`, `fxZ`, `fxDust`, `fxSteam`, `fxLeaf`, `fxDrip`, plus `fxImpactRing` and `fxSparks` for strikes/clashes.
 - `story.js` exports `RENDER_MODE`, `LIGHT_STYLE` (`'bright'` default | `'ricks'` | `'classic'`), `TOTAL`, `SHOTS`, `XFADE` (optional), `FLASH_AT` (optional), `SSAO_OPTIONS` (optional), `shotAt`, `camAt` (`roll` in **degrees**), `dofAt`, `lightFor` (optional overrides, including per-frame `satMul` `0..1+` and `Lights.lerpLight('day', 'golden', t, lightStyle)`), `worldAt`, `actorsAt`, `fxAt`.
 
-### 4.5 Motion, One-Take Drone Camera & Beat-by-Beat Acting (`web/motion.js`, `web/post.js`)
-- **One-Take FPV Drone Flow & Camera Motion Blur:** Connect locations inside one cohesive 3D landscape whenever possible so you can link beats with fast **whip-pans (`ease: 'whip'` / `'expoInOut'`, 12–24 f)**, **crane pull-outs to 90° top-down**, and **FPV dive-bombs (`ease: 'dive'`)** instead of flat hard cuts. `post.js` automatically applies deterministic depth-reprojection **camera motion blur** (0 blur on calm holds/drifts, crisp horizontal/radial streaks during fast whips/dives; disable or tune via `export const MOTION_BLUR = false | { shutter, strength, maxBlur }`).
-- **Rhythm rule:** Hold calmly with gentle push-in or `camTrack()` for **1.5–3.5 s** so faces and subtitles read effortlessly, then execute a sharp **0.4–0.8 s** speed-ramp whip/dive (`fovKick: 6..12`, `bank: ±4..8°`) into a contrasting scale (`Tight CU ↔ Tracking ↔ High Bird's-Eye`).
+### 4.5 Motion, Character-Driven Camera & Beat-by-Beat Acting (`web/motion.js`, `web/post.js`)
+- **RicksClips Camera Rhythm & Transition Mix:** Match camera energy to storytelling beats rather than circling nonstop with a drone:
+  - **~65% Crisp Hard Cuts:** Drive comedy timing, *action ↔ reaction*, OTS reverse-shots on micro-dialogues, and prop inserts so punchlines land on the exact frame.
+  - **~20% Calm Push-In, `camTrack()` & Snap-Zoom:** Hold calmly (`1.5–3.5 s`) with gentle push-in or tracking so faces and subtitles read effortlessly; punch deadpan shock or disbelief (*"Wait, what?"*) with a **Snap-Zoom** via `camFromKeys` (`fov` e.g. `42 → 30` in `6–10 f`, `ease: 'easeOut'`).
+  - **~15% Whip-Pan, Crane & FPV Dive:** Connect locations inside one cohesive 3D landscape and save fast **whip-pans (`ease: 'whip'` / `'expoInOut'`, `12–24 f`, `fovKick: 6..12`, `bank: ±4..8°`)**, **crane pull-outs**, and **FPV dives (`ease: 'dive'`)** for major location shifts, time jumps, or Pivot/Payoff scale reveals. `post.js` automatically applies deterministic depth-reprojection **camera motion blur** (0 blur on calm holds/drifts, crisp streaks during fast whips/dives; tune via `export const MOTION_BLUR = false | { shutter, strength, maxBlur }`).
 - `camFromKeys(keys, f, { creep, kicks })`: supports `path`, `lookPath`, `fovKick`, `bank`, speed-ramp easings (`smooth`, `easeOut`, `whip`, `expoInOut`, `dive`), anti-freeze `creep`, and 7-frame decaying impact `kicks`. Use `camTrack(targetPos, offset)` + `lerpCam(a, b, t)` to smoothly glide into and out of moving-subject tracking shots.
 - `lerpDof(a, b, M.smooth(ramp(...)))` for smooth focus racks (~14 f).
 - **Beat-by-beat acting rule (never freeze 1 expression for a whole 4–6 s shot!):**
   - Change expression, eye dart (`lookDart`), or gesture every **0.5–1.2 s (15–36 frames)** aligned to spoken beats using `beatSwitch(f, beats)` + `blendArm(prev.armR, cur.armR, t)` (zero 1-frame teleport snaps!).
   - Every on-screen 3D character runs `idleRicks(f, seed)` (calm RicksClips hold with micro weight shift) or `idle3D(f, seed)` + `blinkAt(f, seed)` (additive to shot acting, never overwritten to zero).
-  - Use `walkCycle(f, f0, speed, stepLen, 30)` for foot-planted IK walking, `reactPop(f, f0)` for surprises/impacts (automatic anticipation dip → stretch + jump + `hatPop` → spring settle), `lungeAnim(f, f0)` for strikes/pushes (`stance: 'lungeR'` + `fxImpactRing`/`fxSparks`), `laughAnim(f, seed)` for laughs, and `talkAnim(f, speaking, seed, words)` for lively `mouthOpen` lip beats. Use `walk()` + `q()` for legacy 2D cards.
+  - Use `walkCycle(f, f0, speed, stepLen, 30)` for foot-planted IK walking, `reactPop(f, f0)` for surprises/impacts (automatic anticipation dip → stretch + jump + `hatPop` → spring settle), `lungeAnim(f, f0)` for strikes/pushes (`stance: 'lungeR'` + `fxImpactRing`/`fxSparks`), `laughAnim(f, seed)` for laughs, and `talkAnim(f, speaking, seed, words)` for lively `mouthOpen` lip beats — especially on quoted **micro-dialogues** where the skeptic or protagonist delivers a quip directly on camera. Use `walk()` + `q()` for legacy 2D cards.
 
 ### 4.6 Look Check + Sound + **Checkpoint A (MANDATORY PAUSE)**
 1. Render fast stills at `SCALE=0.5` across shot middles, transitions, and key actions:

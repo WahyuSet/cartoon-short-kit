@@ -117,7 +117,7 @@ test('all 3D hats, 11 hair styles (flush painted + 3D accents), and 12 built-in 
   assert.equal(mulletB.hatGroup.position.y, mulletBaseY, 'hatPop must not detach hair from head');
   mulletB.dispose();
 
-  const props = ['shovel', 'pickaxe', 'broken_pickaxe', 'coin', 'goldnugget', 'moneybag', 'lantern', 'sword', 'rifle', 'hammer', 'cup', 'book'];
+  const props = ['shovel', 'pickaxe', 'broken_pickaxe', 'coin', 'goldnugget', 'moneybag', 'moneybag_gbp', 'lantern', 'sword', 'rifle', 'hammer', 'cup', 'book'];
   for (const prop of props) {
     const p = buildProp3D(prop, 'D');
     assert.ok(p && countMeshes(p) >= 1, `prop '${prop}' produced no meshes`);

@@ -85,7 +85,7 @@ export function pbrMat(set, opts = {}) {
     roughness: opts.rough ?? (sty ? 0.94 : 1.0),
     metalness: opts.metal ?? (sty ? 0.04 : 0.0),
     color: opts.color ?? '#ffffff',
-    envMapIntensity: opts.env ?? (sty ? 0.30 : 0.62),
+    envMapIntensity: opts.env ?? (sty ? 0.50 : 0.62),
     side: opts.side ?? THREE.FrontSide,
   });
 }

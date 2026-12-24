@@ -1154,18 +1154,49 @@ export function buildProp3D(kind, renderMode = 'A') {
       g.add(n);
       break;
     }
-    case 'moneybag': {
-      const sack = shadowMesh(new THREE.SphereGeometry(0.18, 14, 12), mat('#e3c68f'));
-      sack.scale.set(1.0, 1.15, 0.9);
-      sack.position.set(0, -0.18, 0.04);
+    case 'moneybag':
+    case 'moneybag_gbp': {
+      const sym = kind === 'moneybag_gbp' ? '£' : '$';
+      const { canvas: bagCvs, ctx: bg } = makeCanvas(512, 256);
+      if (bg) {
+        bg.fillStyle = '#d9b574';
+        bg.fillRect(0, 0, 512, 256);
+        // Subtle burlap weave lines
+        bg.strokeStyle = 'rgba(122, 86, 40, 0.16)';
+        bg.lineWidth = 2;
+        for (let x = 0; x < 512; x += 14) { bg.beginPath(); bg.moveTo(x, 0); bg.lineTo(x, 256); bg.stroke(); }
+        for (let y = 0; y < 256; y += 14) { bg.beginPath(); bg.moveTo(0, y); bg.lineTo(512, y); bg.stroke(); }
+        // Bold currency emblem repeated at 4 longitudes so it reads unmistakably from any arm angle!
+        bg.fillStyle = '#3b2416';
+        bg.font = '900 108px Georgia, serif';
+        bg.textAlign = 'center';
+        bg.textBaseline = 'middle';
+        for (const cx of [64, 192, 320, 448]) {
+          bg.beginPath();
+          bg.arc(cx, 134, 52, 0, Math.PI * 2);
+          bg.fillStyle = '#c89e56';
+          bg.fill();
+          bg.lineWidth = 6;
+          bg.strokeStyle = '#3b2416';
+          bg.stroke();
+          bg.fillStyle = '#3b2416';
+          bg.fillText(sym, cx, 138);
+        }
+      }
+      const bagTex = new THREE.CanvasTexture(bagCvs);
+      bagTex.colorSpace = THREE.SRGBColorSpace;
+      const sackMat = mat('#ffffff', { map: bagTex, liftK: 0.78, shadeFloor: 0.35 });
+      const sack = shadowMesh(new THREE.SphereGeometry(0.135, 16, 12), sackMat);
+      sack.scale.set(1.02, 1.12, 0.94);
+      sack.position.set(0, -0.15, 0.06);
       g.add(sack);
-      const neck = shadowMesh(new THREE.TorusGeometry(0.07, 0.02, 6, 12), mat('#8a5e32'));
+      const neck = shadowMesh(new THREE.TorusGeometry(0.068, 0.023, 8, 14), mat('#6e4220'));
       neck.rotation.x = Math.PI / 2;
-      neck.position.set(0, -0.02, 0.04);
+      neck.position.set(0, -0.015, 0.06);
       g.add(neck);
-      const frill = shadowMesh(new THREE.ConeGeometry(0.09, 0.08, 10), mat('#e3c68f'));
+      const frill = shadowMesh(new THREE.ConeGeometry(0.095, 0.10, 10), mat('#d9b574'));
       frill.rotation.x = Math.PI;
-      frill.position.set(0, 0.03, 0.04);
+      frill.position.set(0, 0.045, 0.06);
       g.add(frill);
       break;
     }
