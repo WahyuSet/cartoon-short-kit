@@ -19,7 +19,7 @@ registerHooks({
 const THREE = await import(threeUrl);
 const { parseGLB, disposeGLB } = await import('../kit/engine/gltf.js');
 const { stylizePbr, pbrMat } = await import('../kit/engine/pbr.js');
-const { scatterProps3D, scatterTufts3D } = await import('../kit/engine/build.js');
+const { scatterProps3D, scatterTufts3D, scatterWildGrass3D, scatterFlowers3D } = await import('../kit/engine/build.js');
 const { Actor3D } = await import('../kit/engine/actor3d.js');
 const { NOINK } = await import('../kit/engine/ink.js');
 
@@ -136,6 +136,40 @@ test('scatterProps3D and scatterTufts3D produce single-draw-call InstancedMeshes
   assert.equal(tufts.isInstancedMesh, true);
   assert.equal(tufts.count, 2);
   assert.equal(tufts.layers.isEnabled(NOINK), true);
+});
+
+test('scatterWildGrass3D and scatterFlowers3D build upward-lit 3D instanced meadows without tinting stems', () => {
+  const grass = scatterWildGrass3D(
+    [{ x: 0, z: 0 }, { x: 1.5, z: -2, ry: 0.9, s: 1.2 }],
+    { height: 0.78, plumes: 2 },
+  );
+  assert.equal(grass.isInstancedMesh, true);
+  assert.equal(grass.count, 2);
+  assert.equal(grass.layers.isEnabled(NOINK), true);
+  assert.equal(grass.material.vertexColors, true);
+  assert.ok(grass.geometry.attributes.color.count > 100);
+  // Upward-blended normals prevent dark backfaces on thin blades
+  const ny0 = grass.geometry.attributes.normal.getY(0);
+  assert.ok(ny0 > 0.35, `expected upward-biased normal.y > 0.35, got ${ny0}`);
+
+  const grassNoPlumes = scatterWildGrass3D([{ x: 0, z: 0 }], { plumes: 0 });
+  assert.ok(grass.geometry.attributes.position.count > grassNoPlumes.geometry.attributes.position.count);
+
+  const flowers = scatterFlowers3D(
+    [{ x: 0, z: 0, color: '#ff6472' }, { x: 1, z: 1 }],
+    { height: 0.5, blooms: 3 },
+  );
+  assert.equal(flowers.isGroup, true);
+  assert.equal(flowers.children.length, 3, 'flowers must split into stems, petals, and centers');
+  const [stems, petals, centers] = flowers.children;
+  for (const m of [stems, petals, centers]) {
+    assert.equal(m.isInstancedMesh, true);
+    assert.equal(m.count, 2);
+    assert.equal(m.layers.isEnabled(NOINK), true);
+  }
+  assert.equal(stems.instanceColor, null, 'stems must stay green instead of receiving petal instanceColor');
+  assert.ok(petals.instanceColor, 'petals must carry per-instance wildflower palette colors');
+  assert.equal(centers.instanceColor, null, 'pollen centers must stay golden');
 });
 
 test('Actor3D Mode B + ricks auto-enables Flat-Cel 2D shader and supports Bendy legBendR curve', () => {

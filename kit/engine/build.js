@@ -584,6 +584,357 @@ export const scatterTufts3D = (tex, placements = [], opts = {}) => {
   });
 };
 
+// ---------- 3D Instanced Tall Wild Grass & Wildflowers (Mode D & Mode A, 1-3 draw calls) ----------
+const _cTmp1 = new THREE.Color();
+const _cTmp2 = new THREE.Color();
+const _cTmp3 = new THREE.Color();
+const _cTmp4 = new THREE.Color();
+const _cMix = new THREE.Color();
+
+function _pushDoubleTri(pos, nor, col, a, b, c, nf, nb, ca, cb, cc) {
+  pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  nor.push(nf[0], nf[1], nf[2], nf[0], nf[1], nf[2], nf[0], nf[1], nf[2]);
+  col.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], cc[0], cc[1], cc[2]);
+  pos.push(a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2]);
+  nor.push(nb[0], nb[1], nb[2], nb[0], nb[1], nb[2], nb[0], nb[1], nb[2]);
+  col.push(ca[0], ca[1], ca[2], cc[0], cc[1], cc[2], cb[0], cb[1], cb[2]);
+}
+
+function _blendedNormals(a, b, c, upBlend = 0.62) {
+  const e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
+  const e2x = c[0] - a[0], e2y = c[1] - a[1], e2z = c[2] - a[2];
+  let nx = e1y * e2z - e1z * e2y;
+  let ny = e1z * e2x - e1x * e2z;
+  let nz = e1x * e2y - e1y * e2x;
+  const nl = Math.hypot(nx, ny, nz) || 1;
+  nx /= nl; ny /= nl; nz /= nl;
+  const blend = (sx, sy, sz) => {
+    const bx = sx * (1 - upBlend);
+    const by = sy * (1 - upBlend) + upBlend;
+    const bz = sz * (1 - upBlend);
+    const bl = Math.hypot(bx, by, bz) || 1;
+    return [bx / bl, by / bl, bz / bl];
+  };
+  return [blend(nx, ny, nz), blend(-nx, -ny, -nz)];
+}
+
+function _mkColorGeo(pos, nor, col) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return g;
+}
+
+/** GPU-instanced 3D curved tall wild grass clumps with optional slender reed seed-spikes (1 draw call).
+ *  placements: Array<{ x, y?, z, ry?, s?, sx?, sy?, sz?, color? }> */
+export const scatterWildGrass3D = (placements = [], opts = {}) => {
+  const height = opts.height ?? 0.68;
+  const width = opts.width ?? 0.052;
+  const blades = opts.blades ?? 18;
+  const spread = opts.spread ?? 0.24;
+  const bend = opts.bend ?? 0.46;
+  const plumes = opts.plumes ?? 2;
+  const seed = opts.seed ?? 1;
+  const rng = mkRng(seed * 73 + 11);
+
+  _cTmp1.set(opts.rootColor ?? '#224612');
+  _cTmp2.set(opts.midColor ?? '#4d8e20');
+  _cTmp3.set(opts.tipColor ?? '#8ec638');
+  _cTmp4.set(opts.dryTipColor ?? '#b4ba4c');
+  const plumeBase = new THREE.Color(opts.plumeBaseColor ?? '#86a43e');
+  const plumeTip = new THREE.Color(opts.plumeTipColor ?? '#cec672');
+
+  const pos = [], nor = [], col = [];
+  const segs = 4;
+  const tallTips = [];
+
+  for (let b = 0; b < blades; b++) {
+    const ang = (b / blades) * Math.PI * 2 + (rng() - 0.5) * 0.48;
+    const tier = b % 3;
+    const hK = tier === 0 ? (0.30 + rng() * 0.26) : tier === 1 ? (0.58 + rng() * 0.28) : (0.82 + rng() * 0.34);
+    const bh = height * hK;
+    const bw = width * (tier === 0 ? (0.86 + rng() * 0.30) : (0.72 + rng() * 0.38));
+    const r0 = spread * (tier === 0 ? (0.30 + rng() * 0.68) : (0.10 + rng() * 0.65));
+    const bAmt = bend * (0.40 + rng() * 0.90) * (0.45 + 0.55 * hK);
+    const dx = Math.cos(ang), dz = Math.sin(ang);
+    const tx = -dz, tz = dx;
+    const leanSide = (rng() - 0.5) * 0.24;
+    const useDry = tier === 2 && rng() < 0.30;
+
+    const ptAt = (t) => {
+      const out = r0 + bh * bAmt * (t * t);
+      const sw = bh * leanSide * (t * t);
+      const cx = dx * out + tx * sw;
+      const cz = dz * out + tz * sw;
+      const cy = bh * (t - 0.18 * bAmt * t * t * t);
+      const hw = bw * 0.5 * Math.pow(Math.max(0, 1 - t), 1.18) * (1 + 0.18 * Math.sin(t * Math.PI));
+      const cVal = t < 0.44
+        ? _cMix.copy(_cTmp1).lerp(_cTmp2, t / 0.44)
+        : _cMix.copy(_cTmp2).lerp(useDry ? _cTmp4 : _cTmp3, (t - 0.44) / 0.56);
+      return {
+        l: [cx - tx * hw, cy, cz - tz * hw],
+        r: [cx + tx * hw, cy, cz + tz * hw],
+        m: [cx, cy, cz],
+        c: [cVal.r, cVal.g, cVal.b],
+      };
+    };
+
+    const rings = [];
+    for (let s = 0; s <= segs; s++) rings.push(ptAt(s / segs));
+    for (let s = 0; s < segs; s++) {
+      const a = rings[s], d = rings[s + 1];
+      if (s === segs - 1) {
+        const [nf, nb] = _blendedNormals(a.l, a.r, d.m, 0.64);
+        _pushDoubleTri(pos, nor, col, a.l, a.r, d.m, nf, nb, a.c, a.c, d.c);
+      } else {
+        const [nf1, nb1] = _blendedNormals(a.l, a.r, d.r, 0.62);
+        _pushDoubleTri(pos, nor, col, a.l, a.r, d.r, nf1, nb1, a.c, a.c, d.c);
+        const [nf2, nb2] = _blendedNormals(a.l, d.r, d.l, 0.62);
+        _pushDoubleTri(pos, nor, col, a.l, d.r, d.l, nf2, nb2, a.c, d.c, d.c);
+      }
+    }
+    if (tier === 2) {
+      tallTips.push({ hK, base: rings[segs - 1].m, tip: rings[segs].m, dx, dz, tx, tz });
+    }
+  }
+
+  tallTips.sort((a, b) => b.hK - a.hK);
+  for (let i = 0; i < Math.min(plumes, tallTips.length); i++) {
+    const tt = tallTips[i];
+    const vx = tt.tip[0] - tt.base[0], vy = tt.tip[1] - tt.base[1], vz = tt.tip[2] - tt.base[2];
+    const vl = Math.hypot(vx, vy, vz) || 1;
+    const ux = vx / vl, uy = vy / vl, uz = vz / vl;
+    const pLen = height * 0.17;
+    const pMaxW = width * 0.24;
+    const nodes = 4;
+    const axes = [[tt.tx, 0, tt.tz], [tt.dx * 0.65, 0.25, tt.dz * 0.65]];
+    for (const [ax, ay, az] of axes) {
+      for (let n = 0; n < nodes; n++) {
+        const t0 = n / nodes, t1 = (n + 1) / nodes;
+        const w0 = pMaxW * Math.sin(t0 * Math.PI);
+        const w1 = pMaxW * Math.sin(t1 * Math.PI);
+        const droop0 = -0.025 * t0 * t0, droop1 = -0.025 * t1 * t1;
+        const c0 = [tt.tip[0] + ux * pLen * (t0 - 0.15), tt.tip[1] + uy * pLen * (t0 - 0.15) + droop0, tt.tip[2] + uz * pLen * (t0 - 0.15)];
+        const c1 = [tt.tip[0] + ux * pLen * (t1 - 0.15), tt.tip[1] + uy * pLen * (t1 - 0.15) + droop1, tt.tip[2] + uz * pLen * (t1 - 0.15)];
+        const col0 = _cMix.copy(plumeBase).lerp(plumeTip, t0);
+        const k0 = [col0.r, col0.g, col0.b];
+        const col1 = _cMix.copy(plumeBase).lerp(plumeTip, t1);
+        const k1 = [col1.r, col1.g, col1.b];
+        const l0 = [c0[0] - ax * w0, c0[1] - ay * w0, c0[2] - az * w0];
+        const r0p = [c0[0] + ax * w0, c0[1] + ay * w0, c0[2] + az * w0];
+        const l1 = [c1[0] - ax * w1, c1[1] - ay * w1, c1[2] - az * w1];
+        const r1p = [c1[0] + ax * w1, c1[1] + ay * w1, c1[2] + az * w1];
+        if (n === 0) {
+          const [nf, nb] = _blendedNormals(c0, r1p, l1, 0.68);
+          _pushDoubleTri(pos, nor, col, c0, r1p, l1, nf, nb, k0, k1, k1);
+        } else if (n === nodes - 1) {
+          const [nf, nb] = _blendedNormals(l0, r0p, c1, 0.68);
+          _pushDoubleTri(pos, nor, col, l0, r0p, c1, nf, nb, k0, k0, k1);
+        } else {
+          const [nf1, nb1] = _blendedNormals(l0, r0p, r1p, 0.68);
+          _pushDoubleTri(pos, nor, col, l0, r0p, r1p, nf1, nb1, k0, k0, k1);
+          const [nf2, nb2] = _blendedNormals(l0, r1p, l1, 0.68);
+          _pushDoubleTri(pos, nor, col, l0, r1p, l1, nf2, nb2, k0, k1, k1);
+        }
+      }
+    }
+  }
+
+  const geo = _mkColorGeo(pos, nor, col);
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: opts.rough ?? 0.90,
+    metalness: 0.0,
+    envMapIntensity: opts.env ?? 0.58,
+    side: THREE.FrontSide,
+  });
+
+  const clumpTints = ['#ffffff', '#f0f8d8', '#e4f4ca', '#f8f2d8', '#ecf6dc'];
+  const enriched = placements.map((p, i) => (
+    p.color !== undefined ? p : { ...p, color: clumpTints[i % clumpTints.length] }
+  ));
+  return scatterProps3D(geo, mat, enriched, {
+    castShadow: opts.castShadow ?? false,
+    receiveShadow: opts.receiveShadow ?? true,
+    noInk: opts.noInk ?? true,
+    parent: opts.parent ?? null,
+  });
+};
+
+/** GPU-instanced 3D wildflowers (curved stems & basal leaves + rounded 7-petal cupped blooms + golden centers, 3 draw calls).
+ *  placements: Array<{ x, y?, z, ry?, s?, sx?, sy?, sz?, color? }> */
+export const scatterFlowers3D = (placements = [], opts = {}) => {
+  const height = opts.height ?? 0.48;
+  const bloomSize = opts.bloomSize ?? 0.092;
+  const blooms = opts.blooms ?? 3;
+  const palette = opts.palette ?? ['#fffdf5', '#ffe038', '#ff6472', '#c292ff', '#ff96be', '#ffa438'];
+  const seed = opts.seed ?? 3;
+  const rng = mkRng(seed * 97 + 19);
+
+  const sPos = [], sNor = [], sCol = [];
+  const pPos = [], pNor = [], pCol = [];
+  const cPos = [], cNor = [], cCol = [];
+
+  const stemRoot = new THREE.Color('#224612');
+  const stemTop = new THREE.Color('#549c24');
+  const leafRoot = new THREE.Color('#285214');
+  const leafTip = new THREE.Color('#74bc30');
+  const petBase = new THREE.Color('#ddd6c6');
+  const petTip = new THREE.Color('#ffffff');
+  const cenBot = new THREE.Color(opts.centerShade ?? '#d4820c');
+  const cenTop = new THREE.Color(opts.centerColor ?? '#ffe452');
+
+  for (let l = 0; l < 5; l++) {
+    const ang = (l / 5) * Math.PI * 2 + (rng() - 0.5) * 0.45;
+    const dx = Math.cos(ang), dz = Math.sin(ang), tx = -dz, tz = dx;
+    const lh = height * (0.28 + rng() * 0.16);
+    const lw = bloomSize * 0.48;
+    const bendL = 0.72 + rng() * 0.3;
+    const r0 = [dx * 0.02, 0.0, dz * 0.02];
+    const r1 = [dx * (0.02 + lh * bendL * 0.42), lh * 0.62, dz * (0.02 + lh * bendL * 0.42)];
+    const r2 = [dx * (0.02 + lh * bendL * 1.05), lh * 0.85, dz * (0.02 + lh * bendL * 1.05)];
+    const bL = [r0[0] - tx * lw * 0.35, 0, r0[2] - tz * lw * 0.35];
+    const bR = [r0[0] + tx * lw * 0.35, 0, r0[2] + tz * lw * 0.35];
+    const mL = [r1[0] - tx * lw * 0.55, r1[1], r1[2] - tz * lw * 0.55];
+    const mR = [r1[0] + tx * lw * 0.55, r1[1], r1[2] + tz * lw * 0.55];
+    const c0 = [leafRoot.r, leafRoot.g, leafRoot.b];
+    const cm = [(leafRoot.r + leafTip.r) * 0.5, (leafRoot.g + leafTip.g) * 0.5, (leafRoot.b + leafTip.b) * 0.5];
+    const c2 = [leafTip.r, leafTip.g, leafTip.b];
+    const [nf1, nb1] = _blendedNormals(bL, bR, mR, 0.65);
+    _pushDoubleTri(sPos, sNor, sCol, bL, bR, mR, nf1, nb1, c0, c0, cm);
+    const [nf2, nb2] = _blendedNormals(bL, mR, mL, 0.65);
+    _pushDoubleTri(sPos, sNor, sCol, bL, mR, mL, nf2, nb2, c0, cm, cm);
+    const [nf3, nb3] = _blendedNormals(mL, mR, r2, 0.68);
+    _pushDoubleTri(sPos, sNor, sCol, mL, mR, r2, nf3, nb3, cm, cm, c2);
+  }
+
+  const bloomSpecs = [
+    { hk: 1.00, lean: 0.14, ang: 0.4,  sz: 1.05, tilt: 0.42 },
+    { hk: 0.78, lean: 0.34, ang: 2.55, sz: 0.90, tilt: 0.56 },
+    { hk: 0.64, lean: 0.36, ang: 4.55, sz: 0.84, tilt: 0.58 },
+    { hk: 0.86, lean: 0.28, ang: 5.70, sz: 0.78, tilt: 0.48 },
+  ].slice(0, Math.max(1, blooms));
+
+  const stemR = 0.011;
+  const stemSegs = 3;
+  const sides = 3;
+
+  for (const sp of bloomSpecs) {
+    const bh = height * sp.hk;
+    const dx = Math.cos(sp.ang), dz = Math.sin(sp.ang);
+    const tx = -dz, tz = dx;
+    const stemPt = (t) => [
+      dx * bh * sp.lean * (t * t),
+      bh * (t - 0.08 * sp.lean * t * t * t),
+      dz * bh * sp.lean * (t * t),
+    ];
+
+    const rings = [];
+    for (let s = 0; s <= stemSegs; s++) {
+      const t = s / stemSegs;
+      const p = stemPt(t);
+      const r = stemR * (1 - 0.25 * t);
+      const colC = _cMix.copy(stemRoot).lerp(stemTop, t);
+      const ring = [];
+      for (let k = 0; k < sides; k++) {
+        const ka = (k / sides) * Math.PI * 2;
+        ring.push({ p: [p[0] + Math.cos(ka) * r, p[1], p[2] + Math.sin(ka) * r], c: [colC.r, colC.g, colC.b] });
+      }
+      rings.push(ring);
+    }
+    for (let s = 0; s < stemSegs; s++) {
+      for (let k = 0; k < sides; k++) {
+        const kn = (k + 1) % sides;
+        const a = rings[s][k], b = rings[s][kn], c = rings[s + 1][kn], d = rings[s + 1][k];
+        const [nf1] = _blendedNormals(a.p, b.p, c.p, 0.45);
+        sPos.push(...a.p, ...b.p, ...c.p, ...a.p, ...c.p, ...d.p);
+        sNor.push(...nf1, ...nf1, ...nf1, ...nf1, ...nf1, ...nf1);
+        sCol.push(...a.c, ...b.c, ...c.c, ...a.c, ...c.c, ...d.c);
+      }
+    }
+
+    const head = stemPt(1.0);
+    const cosT = Math.cos(sp.tilt), sinT = Math.sin(sp.tilt);
+    const upX = dx * sinT, upY = cosT, upZ = dz * sinT;
+    const fwX = dx * cosT, fwY = -sinT, fwZ = dz * cosT;
+    const rtX = tx, rtY = 0, rtZ = tz;
+    const toWorld = (lx, ly, lz) => [
+      head[0] + rtX * lx + upX * ly + fwX * lz,
+      head[1] + rtY * lx + upY * ly + fwY * lz,
+      head[2] + rtZ * lx + upZ * ly + fwZ * lz,
+    ];
+
+    const rad = bloomSize * sp.sz;
+    const numPetals = 7;
+    const cPB = [petBase.r, petBase.g, petBase.b];
+    const cPM = [(petBase.r + petTip.r) * 0.55, (petBase.g + petTip.g) * 0.55, (petBase.b + petTip.b) * 0.55];
+    const cPT = [petTip.r, petTip.g, petTip.b];
+    for (let p = 0; p < numPetals; p++) {
+      const pa = (p / numPetals) * Math.PI * 2 + sp.ang;
+      const ca = Math.cos(pa), sa = Math.sin(pa);
+      const px = -sa, pz = ca;
+      const r0p = rad * 0.14, r1p = rad * 0.48, r2p = rad * 0.86, r3p = rad * 1.04;
+      const w1 = rad * 0.25, w2 = rad * 0.22;
+      const y1 = rad * 0.11, y2 = rad * 0.21, y3 = rad * 0.23;
+
+      const v0 = toWorld(ca * r0p, 0.005, sa * r0p);
+      const v1L = toWorld(ca * r1p - px * w1, y1, sa * r1p - pz * w1);
+      const v1R = toWorld(ca * r1p + px * w1, y1, sa * r1p + pz * w1);
+      const v2L = toWorld(ca * r2p - px * w2, y2, sa * r2p - pz * w2);
+      const v2R = toWorld(ca * r2p + px * w2, y2, sa * r2p + pz * w2);
+      const v3 = toWorld(ca * r3p, y3, sa * r3p);
+
+      const [nf1, nb1] = _blendedNormals(v0, v1R, v1L, 0.72);
+      _pushDoubleTri(pPos, pNor, pCol, v0, v1R, v1L, nf1, nb1, cPB, cPM, cPM);
+      const [nf2, nb2] = _blendedNormals(v1L, v1R, v2R, 0.74);
+      _pushDoubleTri(pPos, pNor, pCol, v1L, v1R, v2R, nf2, nb2, cPM, cPM, cPT);
+      const [nf3, nb3] = _blendedNormals(v1L, v2R, v2L, 0.74);
+      _pushDoubleTri(pPos, pNor, pCol, v1L, v2R, v2L, nf3, nb3, cPM, cPT, cPT);
+      const [nf4, nb4] = _blendedNormals(v2L, v2R, v3, 0.74);
+      _pushDoubleTri(pPos, pNor, pCol, v2L, v2R, v3, nf4, nb4, cPT, cPT, cPT);
+    }
+
+    const cr = rad * 0.30, ch = rad * 0.22;
+    const cB = [cenBot.r, cenBot.g, cenBot.b];
+    const cT = [cenTop.r, cenTop.g, cenTop.b];
+    const apex = toWorld(0, ch + 0.006, 0);
+    const domeSides = 7;
+    for (let k = 0; k < domeSides; k++) {
+      const a0 = (k / domeSides) * Math.PI * 2;
+      const a1 = ((k + 1) / domeSides) * Math.PI * 2;
+      const v0 = toWorld(Math.cos(a0) * cr, 0.01, Math.sin(a0) * cr);
+      const v1 = toWorld(Math.cos(a1) * cr, 0.01, Math.sin(a1) * cr);
+      const [nf] = _blendedNormals(v0, v1, apex, 0.76);
+      cPos.push(...v0, ...v1, ...apex);
+      cNor.push(...nf, ...nf, ...nf);
+      cCol.push(...cB, ...cB, ...cT);
+    }
+  }
+
+  const grp = new THREE.Group();
+  const matStem = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.90, metalness: 0, envMapIntensity: 0.58 });
+  const matPetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, metalness: 0, envMapIntensity: 0.64 });
+  const matCenter = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0, envMapIntensity: 0.62 });
+
+  const noColorPlacements = placements.map(({ color, ...rest }) => rest);
+  const petalPlacements = placements.map((p, i) => (
+    p.color !== undefined ? p : { ...p, color: palette[i % palette.length] }
+  ));
+
+  const common = {
+    castShadow: opts.castShadow ?? false,
+    receiveShadow: opts.receiveShadow ?? true,
+    noInk: opts.noInk ?? true,
+    parent: grp,
+  };
+  scatterProps3D(_mkColorGeo(sPos, sNor, sCol), matStem, noColorPlacements, common);
+  scatterProps3D(_mkColorGeo(pPos, pNor, pCol), matPetal, petalPlacements, common);
+  scatterProps3D(_mkColorGeo(cPos, cNor, cCol), matCenter, noColorPlacements, common);
+  if (opts.parent) opts.parent.add(grp);
+  return grp;
+};
+
 // ---------- Precision Spatial Anchors, Surface Grounding, Hand-Follow & Clearance ----------
 const _spBox = new THREE.Box3();
 const _spBox2 = new THREE.Box3();

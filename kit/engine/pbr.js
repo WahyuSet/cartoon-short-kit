@@ -7,7 +7,7 @@ export const PBR_LAYER = 3;
 
 /** Built-in CC0 1K starter packs shipped under kit/vendor/pbr/<name>/{diff,nor,rough}.jpg. */
 export const PBR_PACKS = [
-  'asphalt', 'brick', 'cobble', 'concrete', 'dirt', 'marble',
+  'asphalt', 'brick', 'cobble', 'concrete', 'dirt', 'grass', 'marble',
   'metal', 'metal_clean', 'plaster', 'rock', 'roof',
   'wood', 'wood_light', 'wood_white',
 ];

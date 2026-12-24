@@ -28,9 +28,9 @@ test('PBR_LAYER strictly matches NOINK = 3', () => {
   assert.equal(PBR_LAYER, NOINK);
 });
 
-test('all 14 PBR starter packs exist in kit/vendor/pbr/ and total <= 30 MB', () => {
+test('all 15 PBR starter packs exist in kit/vendor/pbr/ and total <= 30 MB', () => {
   assert.deepEqual(PBR_PACKS, [
-    'asphalt', 'brick', 'cobble', 'concrete', 'dirt', 'marble',
+    'asphalt', 'brick', 'cobble', 'concrete', 'dirt', 'grass', 'marble',
     'metal', 'metal_clean', 'plaster', 'rock', 'roof',
     'wood', 'wood_light', 'wood_white',
   ]);
