@@ -15,7 +15,8 @@ registerHooks({
 });
 
 const THREE = await import(threeUrl);
-const { bevelBox, cliffRock3D, pineTree3D, leafyTree3D, building3D } = await import('../kit/engine/build.js');
+const { bevelBox, cliffRock3D, pineTree3D, leafyTree3D, broadleafTree3D, coniferTree3D, building3D } = await import('../kit/engine/build.js');
+const { NOINK } = await import('../kit/engine/ink.js');
 
 const assertFiniteGeo = (geo, label) => {
   assert.ok(geo && geo.attributes.position && geo.attributes.position.count > 0, `${label}: empty geometry`);
@@ -59,6 +60,32 @@ test('pineTree3D and leafyTree3D construct multi-part organic 3D tree groups gro
     const box = new THREE.Box3().setFromObject(tree);
     assert.ok(box.min.y >= -0.25 && box.min.y <= 0.1, `${name}: should be grounded near y=0 (got ${box.min.y})`);
     assert.ok(box.max.y > 4.5, `${name}: height too small (${box.max.y})`);
+  }
+});
+
+test('broadleafTree3D and coniferTree3D build flared-bark trunks + leaf/pine sprig canopies on NOINK', () => {
+  const oak = broadleafTree3D({ height: 6.2, radius: 2.2, seed: 11 });
+  const autumn = broadleafTree3D({
+    height: 5.8, radius: 2.0, seed: 12,
+    shadeColor: '#722814', midColor: '#c8541c', litColor: '#ee9228', tipColor: '#f8c444',
+  });
+  const pine = coniferTree3D({ height: 7.2, radius: 1.9, seed: 13 });
+
+  for (const [name, tree, minH] of [['broadleafTree3D', oak, 5.2], ['autumn', autumn, 4.8], ['coniferTree3D', pine, 6.2]]) {
+    assert.equal(tree.isGroup, true);
+    assert.equal(tree.children.length, 3, `${name}: expected bark + core + sprig foliage meshes`);
+    const [bark, core, foliage] = tree.children;
+    for (const m of [bark, core, foliage]) {
+      assert.equal(m.isMesh, true);
+      assert.equal(m.layers.isEnabled(NOINK), true, `${name}: Mode D trees default to NOINK`);
+      assert.ok(m.geometry.attributes.position.count > 100, `${name}: empty mesh`);
+    }
+    assert.ok(bark.geometry.attributes.uv, `${name}: bark must have cylindrical UVs for PBR wood`);
+    assert.ok(foliage.geometry.attributes.color && foliage.geometry.attributes.uv, `${name}: foliage needs vertex colors & UVs`);
+    assert.equal(foliage.material.alphaTest > 0.3, true, `${name}: foliage uses cutout alphaTest`);
+    const box = new THREE.Box3().setFromObject(tree);
+    assert.ok(box.min.y >= -0.35 && box.min.y <= 0.05, `${name}: trunk base should ground near y=0 (got ${box.min.y})`);
+    assert.ok(box.max.y >= minH, `${name}: expected height >= ${minH}, got ${box.max.y}`);
   }
 });
 

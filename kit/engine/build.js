@@ -935,6 +935,503 @@ export const scatterFlowers3D = (placements = [], opts = {}) => {
   return grp;
 };
 
+// ---------- Stylized 3D Organic Trees (Flared Bark Trunks, Forked Boughs, Painterly Leaf & Pine Sprigs) ----------
+let _leafSprigTexCache = null;
+function _getLeafSprigTex() {
+  if (_leafSprigTexCache) return _leafSprigTexCache;
+  if (typeof document === 'undefined') {
+    const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    t.needsUpdate = true;
+    _leafSprigTexCache = t;
+    return t;
+  }
+  const sz = 256;
+  const cv = document.createElement('canvas');
+  cv.width = sz; cv.height = sz;
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, sz, sz);
+  // Neutral-luminance bouquet of rounded organic leaves so vertex colors tint any season cleanly
+  const leaves = [
+    [128, 128, 36, 23,  0.20, '#c4d0bc'], [90, 134, 34, 22, -0.55, '#c0ccb8'],
+    [166, 132, 34, 22,  0.65, '#c4d0bc'], [128, 94, 33, 21,  1.50, '#ccd8c4'],
+    [128, 164, 34, 21,  1.45, '#bcc8b4'],
+    [68, 102, 36, 22, -0.78, '#dfe8d8'], [188, 100, 36, 22,  0.82, '#e2ebdc'],
+    [64, 158, 35, 22, -2.25, '#d8e2d2'], [192, 160, 35, 22,  2.25, '#dbe4d4'],
+    [112, 60, 35, 21, -1.35, '#eaf2e4'], [150, 62, 34, 21,  1.30, '#edf5e8'],
+    [102, 194, 34, 21,  1.80, '#d4dfd0'], [158, 192, 34, 21, -1.80, '#d8e2d2'],
+    [44, 128, 31, 19,  0.05, '#f2f7ee'], [212, 126, 31, 19, -0.05, '#f2f7ee'],
+    [84, 52,  29, 18, -0.95, '#f8fbf4'], [174, 54,  29, 18,  0.95, '#f8fbf4'],
+    [128, 38, 29, 18,  1.57, '#ffffff'], [78, 198,  27, 17,  2.20, '#e4ece0'],
+    [180, 198, 27, 17, -2.20, '#e4ece0'],
+    [110, 112, 29, 18, -0.35, '#f4f9f0'], [148, 118, 29, 18,  0.48, '#f6fbf2'],
+    [128, 144, 27, 17,  0.10, '#ecf3e6'],
+  ];
+  for (const [cx, cy, rx, ry, rot, col] of leaves) {
+    g.save();
+    g.translate(cx, cy);
+    g.rotate(rot);
+    g.fillStyle = col;
+    g.beginPath();
+    g.moveTo(-rx, 0);
+    g.bezierCurveTo(-rx * 0.55, -ry * 1.15, rx * 0.45, -ry * 0.95, rx, 0);
+    g.bezierCurveTo(rx * 0.45, ry * 0.95, -rx * 0.55, ry * 1.15, -rx, 0);
+    g.closePath();
+    g.fill();
+    g.restore();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _leafSprigTexCache = tex;
+  return tex;
+}
+
+let _pineSprigTexCache = null;
+function _getPineSprigTex() {
+  if (_pineSprigTexCache) return _pineSprigTexCache;
+  if (typeof document === 'undefined') {
+    const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    t.needsUpdate = true;
+    _pineSprigTexCache = t;
+    return t;
+  }
+  const sz = 256;
+  const cv = document.createElement('canvas');
+  cv.width = sz; cv.height = sz;
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, sz, sz);
+  const drawFan = (cx, cy, len, spread, needles, col, baseRot) => {
+    g.fillStyle = col;
+    for (let i = 0; i < needles; i++) {
+      const u = needles === 1 ? 0 : (i / (needles - 1)) * 2 - 1;
+      const a = baseRot + u * spread;
+      const nl = len * (0.76 + 0.28 * (1 - Math.abs(u)));
+      const nw = len * 0.14;
+      g.save();
+      g.translate(cx, cy);
+      g.rotate(a);
+      g.beginPath();
+      g.moveTo(0, -nw * 0.45);
+      g.quadraticCurveTo(nl * 0.55, -nw, nl, 0);
+      g.quadraticCurveTo(nl * 0.55, nw, 0, nw * 0.45);
+      g.closePath();
+      g.fill();
+      g.restore();
+    }
+  };
+  drawFan(128, 128, 86, Math.PI, 16, '#bac8ba', 0);
+  const tufts = [
+    [128, 72, 62, 0.95, 7, '#eef5ec', -Math.PI * 0.5],
+    [78, 98,  66, 0.95, 7, '#e2ece0', -Math.PI * 0.85],
+    [178, 98, 66, 0.95, 7, '#e4eee2', -Math.PI * 0.15],
+    [68, 146, 68, 0.95, 7, '#d6e2d4',  Math.PI * 0.82],
+    [188, 146, 68, 0.95, 7, '#d8e4d6', Math.PI * 0.18],
+    [98, 178, 60, 0.90, 6, '#cedbce',  Math.PI * 0.62],
+    [158, 178, 60, 0.90, 6, '#d0ddd0', Math.PI * 0.38],
+    [128, 118, 56, 1.30, 8, '#f6fbf4', -Math.PI * 0.5],
+  ];
+  for (const [x, y, l, sp, n, col, rot] of tufts) drawFan(x, y, l, sp, n, col, rot);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _pineSprigTexCache = tex;
+  return tex;
+}
+
+/** Build a curved tapered organic bark limb/trunk with optional buttress root flare & cylindrical UVs. */
+function _buildBranchGeo(pts, rStart, rEnd, opts = {}) {
+  const { sides = 9, rootFlare = 0, seed = 1, tile = 1.6 } = opts;
+  const pos = [], nor = [], uv = [];
+  const n = pts.length;
+  const rings = [];
+  let arcLen = 0;
+
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1);
+    const p = pts[i];
+    if (i > 0) arcLen += Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1], p[2] - pts[i - 1][2]);
+    const pPrev = pts[Math.max(0, i - 1)], pNext = pts[Math.min(n - 1, i + 1)];
+    let tx = pNext[0] - pPrev[0], ty = pNext[1] - pPrev[1], tz = pNext[2] - pPrev[2];
+    const tl = Math.hypot(tx, ty, tz) || 1;
+    tx /= tl; ty /= tl; tz /= tl;
+    const ax = Math.abs(ty) < 0.92 ? 0 : 1, ay = Math.abs(ty) < 0.92 ? 1 : 0, az = 0;
+    let bx = ty * az - tz * ay, by = tz * ax - tx * az, bz = tx * ay - ty * ax;
+    const bl = Math.hypot(bx, by, bz) || 1;
+    bx /= bl; by /= bl; bz /= bl;
+    const cx = by * tz - bz * ty, cy = bz * tx - bx * tz, cz = bx * ty - by * tx;
+
+    const rBase = rStart + (rEnd - rStart) * Math.pow(t, 0.85);
+    const flareK = rootFlare > 0 && t < 0.28 ? rootFlare * Math.pow(1 - t / 0.28, 2.0) : 0;
+    const ring = [];
+    for (let k = 0; k <= sides; k++) {
+      const ang = (k / sides) * Math.PI * 2;
+      const flute = flareK > 0 ? (1 + flareK * (0.65 + 0.45 * Math.cos(ang * 5 + seed * 1.7))) : 1;
+      const r = rBase * flute;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const nx = bx * ca + cx * sa, ny = by * ca + cy * sa, nz = bz * ca + cz * sa;
+      ring.push({
+        p: [p[0] + nx * r, p[1] + ny * r, p[2] + nz * r],
+        n: [nx, ny, nz],
+        u: (k / sides) * (Math.PI * 2 * rStart / tile),
+        v: arcLen / tile,
+      });
+    }
+    rings.push(ring);
+  }
+  for (let i = 0; i < n - 1; i++) {
+    for (let k = 0; k < sides; k++) {
+      const a = rings[i][k], b = rings[i][k + 1], c = rings[i + 1][k + 1], d = rings[i + 1][k];
+      pos.push(...a.p, ...b.p, ...c.p, ...a.p, ...c.p, ...d.p);
+      nor.push(...a.n, ...b.n, ...c.n, ...a.n, ...c.n, ...d.n);
+      uv.push(a.u, a.v, b.u, b.v, c.u, c.v, a.u, a.v, c.u, c.v, d.u, d.v);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
+}
+
+function _mkColorUvGeo(pos, nor, col, uv) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
+}
+
+function _pushSprigQuad(pos, nor, col, uv, cx, cy, cz, rx, ry, rz, ux, uy, uz, nOut, cBot, cTop) {
+  const a = [cx - rx - ux, cy - ry - uy, cz - rz - uz];
+  const b = [cx + rx - ux, cy + ry - uy, cz + rz - uz];
+  const c = [cx + rx + ux, cy + ry + uy, cz + rz + uz];
+  const d = [cx - rx + ux, cy - ry + uy, cz - rz + uz];
+  pos.push(...a, ...b, ...c, ...a, ...c, ...d, ...a, ...c, ...b, ...a, ...d, ...c);
+  for (let k = 0; k < 12; k++) nor.push(nOut[0], nOut[1], nOut[2]);
+  col.push(...cBot, ...cBot, ...cTop, ...cBot, ...cTop, ...cTop, ...cBot, ...cTop, ...cBot, ...cBot, ...cTop, ...cTop);
+  uv.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1);
+}
+
+/** Stylized Broadleaf / Oak / Park Tree (flared organic bark trunk + forked boughs + billowing Ghibli leaf-sprig canopy).
+ *  Supports seasonal tints via shadeColor/midColor/litColor/tipColor (summer green, autumn gold, cherry blossom!). */
+export const broadleafTree3D = (opts = {}) => {
+  const {
+    height = 6.2,
+    radius = 2.30,
+    seed = 1,
+    trunkMat = new THREE.MeshStandardMaterial({ color: '#785234', roughness: 0.98, metalness: 0, envMapIntensity: 0.35 }),
+    shadeColor = '#1c461c',
+    midColor = '#428826',
+    litColor = '#8ac43a',
+    tipColor = '#a8da4a',
+    noInk = true,
+    parent = null,
+  } = opts;
+
+  const rng = mkRng(seed * 131 + 7);
+  const g = new THREE.Group();
+  const trunkH = height * 0.54;
+  const rBot = radius * 0.16;
+  const rTop = radius * 0.072;
+
+  const bendX = (rng() - 0.5) * radius * 0.22;
+  const bendZ = (rng() - 0.5) * radius * 0.22;
+  const trunkPts = [];
+  for (let i = 0; i <= 6; i++) {
+    const t = i / 6;
+    trunkPts.push([
+      bendX * Math.sin(t * Math.PI * 0.85),
+      -0.08 + t * (trunkH + 0.08),
+      bendZ * Math.pow(t, 1.3),
+    ]);
+  }
+  const barkGeos = [_buildBranchGeo(trunkPts, rBot, rTop, { sides: 10, rootFlare: 0.65, seed })];
+
+  for (let r = 0; r < 4; r++) {
+    const a = (r / 4) * Math.PI * 2 + (rng() - 0.5) * 0.55;
+    const rl = rBot * (1.7 + rng() * 0.9);
+    const dx = Math.cos(a), dz = Math.sin(a);
+    barkGeos.push(_buildBranchGeo([
+      [dx * rBot * 0.35, trunkH * 0.12, dz * rBot * 0.35],
+      [dx * rl * 0.62, 0.14, dz * rl * 0.62],
+      [dx * rl * 1.15, -0.10, dz * rl * 1.15],
+    ], rBot * 0.44, rBot * 0.14, { sides: 6, seed: seed + r }));
+  }
+
+  const lobes = [];
+  const topP = trunkPts[trunkPts.length - 1];
+  lobes.push({ cx: topP[0], cy: height * 0.77, cz: topP[2], r: radius * 0.68, flatY: 0.78 });
+
+  const boughCount = 5;
+  for (let b = 0; b < boughCount; b++) {
+    const a = (b / boughCount) * Math.PI * 2 + (rng() - 0.5) * 0.42;
+    const tFork = 0.56 + (b % 2) * 0.14 + rng() * 0.08;
+    const fx = bendX * Math.sin(tFork * Math.PI * 0.85);
+    const fy = tFork * trunkH;
+    const fz = bendZ * Math.pow(tFork, 1.3);
+    const span = radius * (0.64 + rng() * 0.22);
+    const rise = height * (0.16 + rng() * 0.12);
+    const dx = Math.cos(a), dz = Math.sin(a);
+    const pMid = [fx + dx * span * 0.56, fy + rise * 0.54, fz + dz * span * 0.56];
+    const pEnd = [fx + dx * span, fy + rise, fz + dz * span];
+    barkGeos.push(_buildBranchGeo([[fx, fy, fz], pMid, pEnd], rTop * 0.92, rTop * 0.34, { sides: 7, seed: seed + 10 + b }));
+    lobes.push({ cx: pEnd[0], cy: pEnd[1] + radius * 0.08, cz: pEnd[2], r: radius * (0.56 + rng() * 0.14), flatY: 0.76 });
+  }
+  const aEx = rng() * Math.PI * 2;
+  lobes.push({
+    cx: topP[0] + Math.cos(aEx) * radius * 0.36,
+    cy: height * 0.71,
+    cz: topP[2] + Math.sin(aEx) * radius * 0.36,
+    r: radius * 0.54,
+    flatY: 0.78,
+  });
+
+  const trunkMesh = add(mergeGeos(barkGeos), trunkMat, 0, 0, 0, g);
+  barkGeos.forEach((bg) => bg.dispose());
+  if (noInk) trunkMesh.layers.set(NOINK);
+
+  const cShade = new THREE.Color(shadeColor);
+  const cMid = new THREE.Color(midColor);
+  const cLit = new THREE.Color(litColor);
+  const cTip = new THREE.Color(tipColor);
+  const crownCy = height * 0.69;
+  const crownHalfH = Math.max(0.5, height * 0.28);
+
+  const sampleLeafCol = (y, outY, warmJitter) => {
+    const hNorm = Math.max(0, Math.min(1, (y - (crownCy - crownHalfH)) / (crownHalfH * 2.0)));
+    const shadeK = Math.max(0, Math.min(1, hNorm * 0.66 + (outY * 0.5 + 0.5) * 0.34 + warmJitter));
+    if (shadeK < 0.42) _cMix.copy(cShade).lerp(cMid, shadeK / 0.42);
+    else if (shadeK < 0.80) _cMix.copy(cMid).lerp(cLit, (shadeK - 0.42) / 0.38);
+    else _cMix.copy(cLit).lerp(cTip, (shadeK - 0.80) / 0.20);
+    return [_cMix.r, _cMix.g, _cMix.b];
+  };
+
+  const corePos = [], coreNor = [], coreCol = [];
+  for (const lb of lobes) {
+    const rawIc = new THREE.IcosahedronGeometry(lb.r * 0.54, 1);
+    const ic = rawIc.index ? rawIc.toNonIndexed() : rawIc;
+    const ip = ic.attributes.position;
+    for (let i = 0; i < ip.count; i++) {
+      const vx = ip.getX(i), vy = ip.getY(i) * lb.flatY, vz = ip.getZ(i);
+      const l = Math.hypot(vx, vy, vz) || 1;
+      corePos.push(lb.cx + vx, lb.cy + vy, lb.cz + vz);
+      coreNor.push(vx / l, (vy / l) * 0.7 + 0.3, vz / l);
+      const c = sampleLeafCol(lb.cy + vy, vy / l - 0.26, -0.18);
+      coreCol.push(c[0], c[1], c[2]);
+    }
+    rawIc.dispose();
+    if (ic !== rawIc) ic.dispose();
+  }
+  const coreMesh = add(
+    _mkColorUvGeo(corePos, coreNor, coreCol),
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0, envMapIntensity: 0.40 }),
+    0, 0, 0, g,
+  );
+  if (noInk) coreMesh.layers.set(NOINK);
+
+  const pos = [], nor = [], col = [], uv = [];
+  const cardsPerLobe = 30;
+  for (const lb of lobes) {
+    for (let i = 0; i < cardsPerLobe; i++) {
+      const yU = 1 - (i + 0.5) / cardsPerLobe * 1.76;
+      const rRing = Math.sqrt(Math.max(0.01, 1 - yU * yU));
+      const phi = i * 2.399963 + seed * 3.1 + rng() * 0.45;
+      const ox = Math.cos(phi) * rRing, oy = yU * lb.flatY, oz = Math.sin(phi) * rRing;
+      const radK = 0.66 + rng() * 0.40;
+      const cx = lb.cx + ox * lb.r * radK;
+      const cy = lb.cy + oy * lb.r * radK;
+      const cz = lb.cz + oz * lb.r * radK;
+
+      let nx = ox * 0.80, ny = oy * 0.80 + 0.36, nz = oz * 0.80;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+
+      const wJit = (rng() - 0.45) * 0.16;
+      const cBot = sampleLeafCol(cy - 0.2, oy - 0.14, wJit - 0.06);
+      const cTop = sampleLeafCol(cy + 0.22, oy + 0.12, wJit + 0.06);
+      const wSz = lb.r * (0.48 + rng() * 0.20);
+      const hSz = wSz * (0.86 + rng() * 0.16);
+
+      for (let q = 0; q < 2; q++) {
+        const ya = phi + q * 1.52 + (rng() - 0.5) * 0.5;
+        const tilt = (rng() - 0.5) * 0.95;
+        const roll = (rng() - 0.5) * 2.2;
+        const cr = Math.cos(roll), sr = Math.sin(roll);
+        const bRx = Math.cos(ya), bRy = 0, bRz = Math.sin(ya);
+        const bUx = -Math.sin(ya) * Math.sin(tilt), bUy = Math.cos(tilt), bUz = Math.cos(ya) * Math.sin(tilt);
+        const rx = (bRx * cr + bUx * sr) * wSz;
+        const ry = (bRy * cr + bUy * sr) * wSz;
+        const rz = (bRz * cr + bUz * sr) * wSz;
+        const ux = (-bRx * sr + bUx * cr) * hSz;
+        const uy = (-bRy * sr + bUy * cr) * hSz;
+        const uz = (-bRz * sr + bUz * cr) * hSz;
+        _pushSprigQuad(pos, nor, col, uv, cx, cy, cz, rx, ry, rz, ux, uy, uz, [nx, ny, nz], cBot, cTop);
+      }
+    }
+  }
+
+  const fGeo = _mkColorUvGeo(pos, nor, col, uv);
+  const fMat = new THREE.MeshStandardMaterial({
+    map: opts.leafTex ?? _getLeafSprigTex(),
+    vertexColors: true,
+    alphaTest: 0.42,
+    roughness: 0.88,
+    metalness: 0.0,
+    envMapIntensity: 0.54,
+    side: THREE.FrontSide,
+  });
+  const fMesh = add(fGeo, fMat, 0, 0, 0, g);
+  if (noInk) fMesh.layers.set(NOINK);
+
+  if (parent) parent.add(g);
+  return g;
+};
+
+/** Lush Stylized Alpine Pine / Conifer Tree (flared bark trunk + shaded inner spruce core + dense feathery pine-sprig boughs). */
+export const coniferTree3D = (opts = {}) => {
+  const {
+    height = 7.4,
+    radius = 2.05,
+    seed = 1,
+    trunkMat = new THREE.MeshStandardMaterial({ color: '#614128', roughness: 0.98, metalness: 0, envMapIntensity: 0.35 }),
+    shadeColor = '#143824',
+    midColor = '#286636',
+    litColor = '#468d42',
+    tipColor = '#6cb452',
+    noInk = true,
+    parent = null,
+  } = opts;
+
+  const rng = mkRng(seed * 157 + 23);
+  const g = new THREE.Group();
+  const rBot = radius * 0.13;
+  const leanX = (rng() - 0.5) * 0.16, leanZ = (rng() - 0.5) * 0.16;
+  const trunkPts = [];
+  for (let i = 0; i <= 5; i++) {
+    const t = i / 5;
+    trunkPts.push([leanX * t * t, -0.08 + t * (height * 0.88 + 0.08), leanZ * t * t]);
+  }
+  const barkMesh = add(_buildBranchGeo(trunkPts, rBot, rBot * 0.12, { sides: 8, rootFlare: 0.60, seed }), trunkMat, 0, 0, 0, g);
+  if (noInk) barkMesh.layers.set(NOINK);
+
+  const cShade = new THREE.Color(shadeColor);
+  const cMid = new THREE.Color(midColor);
+  const cLit = new THREE.Color(litColor);
+  const cTip = new THREE.Color(tipColor);
+
+  const samplePineCol = (u) => {
+    const k = Math.max(0, Math.min(1, u));
+    if (k < 0.38) _cMix.copy(cShade).lerp(cMid, k / 0.38);
+    else if (k < 0.78) _cMix.copy(cMid).lerp(cLit, (k - 0.38) / 0.40);
+    else _cMix.copy(cLit).lerp(cTip, (k - 0.78) / 0.22);
+    return [_cMix.r, _cMix.g, _cMix.b];
+  };
+
+  const coreH = height * 0.74;
+  const rawCore = new THREE.ConeGeometry(radius * 0.54, coreH, 8, 3);
+  const coreGeo = rawCore.index ? rawCore.toNonIndexed() : rawCore;
+  const cp = coreGeo.attributes.position;
+  const cNor = [], cCol = [];
+  for (let i = 0; i < cp.count; i++) {
+    const vx = cp.getX(i), vy = cp.getY(i), vz = cp.getZ(i);
+    const yn = (vy / coreH) + 0.5;
+    const tx0 = leanX * yn * yn, tz0 = leanZ * yn * yn;
+    cp.setXYZ(i, vx + tx0, vy + height * 0.22 + coreH * 0.5, vz + tz0);
+    const l = Math.hypot(vx, vz) || 1;
+    cNor.push((vx / l) * 0.6, 0.8, (vz / l) * 0.6);
+    const c = samplePineCol(yn * 0.48 - 0.08);
+    cCol.push(c[0], c[1], c[2]);
+  }
+  coreGeo.setAttribute('normal', new THREE.Float32BufferAttribute(cNor, 3));
+  coreGeo.setAttribute('color', new THREE.Float32BufferAttribute(cCol, 3));
+  const coreMesh = add(
+    coreGeo,
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0, envMapIntensity: 0.38 }),
+    0, 0, 0, g,
+  );
+  if (noInk) coreMesh.layers.set(NOINK);
+  if (coreGeo !== rawCore) rawCore.dispose();
+
+  const pos = [], nor = [], col = [], uv = [];
+  const whorls = 13;
+  for (let w = 0; w < whorls; w++) {
+    const frac = w / (whorls - 1);
+    const wy = height * (0.20 + frac * 0.75);
+    const wRad = radius * Math.pow(1 - frac * 0.86, 0.86) * (0.94 + rng() * 0.14);
+    const boughs = Math.max(4, Math.round(9 - frac * 5));
+    const tx0 = leanX * frac * frac, tz0 = leanZ * frac * frac;
+
+    for (let b = 0; b < boughs; b++) {
+      const ang = (b / boughs) * Math.PI * 2 + w * 0.78 + (rng() - 0.5) * 0.36;
+      const dx = Math.cos(ang), dz = Math.sin(ang);
+      const steps = frac > 0.75 ? [0.55] : [0.46, 0.88];
+      for (const st of steps) {
+        const rOut = wRad * st * (0.92 + rng() * 0.16);
+        const droop = -rOut * (0.22 - frac * 0.14);
+        const cx = tx0 + dx * rOut;
+        const cy = wy + droop;
+        const cz = tz0 + dz * rOut;
+
+        let nx = dx * 0.72, ny = 0.58 + frac * 0.25, nz = dz * 0.72;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nx /= nl; ny /= nl; nz /= nl;
+
+        const jit = (rng() - 0.45) * 0.14;
+        const cBot = samplePineCol(frac * 0.58 + st * 0.22 - 0.12 + jit);
+        const cTop = samplePineCol(frac * 0.62 + st * 0.28 + 0.14 + jit);
+        const sz = Math.max(0.32, wRad * (0.46 + (1 - st) * 0.14) * (0.90 + rng() * 0.20));
+
+        for (let q = 0; q < 2; q++) {
+          const ya = ang + (q === 0 ? Math.PI * 0.5 : 0) + (rng() - 0.5) * 0.35;
+          const tilt = q === 0 ? (0.48 + rng() * 0.25) : ((rng() - 0.5) * 0.45);
+          const roll = (rng() - 0.5) * 1.4;
+          const cr = Math.cos(roll), sr = Math.sin(roll);
+          const bRx = Math.cos(ya), bRz = Math.sin(ya);
+          const bUx = -Math.sin(ya) * Math.sin(tilt), bUy = Math.cos(tilt), bUz = Math.cos(ya) * Math.sin(tilt);
+          const rx = (bRx * cr + bUx * sr) * sz * 1.08;
+          const ry = (bUy * sr) * sz * 1.08;
+          const rz = (bRz * cr + bUz * sr) * sz * 1.08;
+          const ux = (-bRx * sr + bUx * cr) * sz * 0.88;
+          const uy = (bUy * cr) * sz * 0.88;
+          const uz = (-bRz * sr + bUz * cr) * sz * 0.88;
+          _pushSprigQuad(pos, nor, col, uv, cx, cy, cz, rx, ry, rz, ux, uy, uz, [nx, ny, nz], cBot, cTop);
+        }
+      }
+    }
+  }
+  const peakY = height * 0.96;
+  for (let q = 0; q < 2; q++) {
+    const ya = q * Math.PI * 0.5 + seed;
+    const sz = radius * 0.22;
+    _pushSprigQuad(
+      pos, nor, col, uv,
+      leanX, peakY, leanZ,
+      Math.cos(ya) * sz * 0.72, 0, Math.sin(ya) * sz * 0.72,
+      0, sz * 1.25, 0,
+      [0, 1, 0], samplePineCol(0.75), samplePineCol(1.0),
+    );
+  }
+
+  const pineMesh = add(
+    _mkColorUvGeo(pos, nor, col, uv),
+    new THREE.MeshStandardMaterial({
+      map: opts.leafTex ?? _getPineSprigTex(),
+      vertexColors: true,
+      alphaTest: 0.40,
+      roughness: 0.88,
+      metalness: 0.0,
+      envMapIntensity: 0.50,
+      side: THREE.FrontSide,
+    }),
+    0, 0, 0, g,
+  );
+  if (noInk) pineMesh.layers.set(NOINK);
+
+  if (parent) parent.add(g);
+  return g;
+};
+
 // ---------- Precision Spatial Anchors, Surface Grounding, Hand-Follow & Clearance ----------
 const _spBox = new THREE.Box3();
 const _spBox2 = new THREE.Box3();
