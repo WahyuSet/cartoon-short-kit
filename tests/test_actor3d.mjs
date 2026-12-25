@@ -15,7 +15,7 @@ registerHooks({
 });
 
 const THREE = await import(threeUrl);
-const { Actor3D, Actor3DPool, ARM_POSES, HAIR_STYLES, isHairStyle, blendArm, buildHat3D, buildProp3D, solveLegIK, solveArmIK } = await import('../kit/engine/actor3d.js');
+const { Actor3D, Actor3DPool, ARM_POSES, HAIR_STYLES, isHairStyle, blendArm, buildHat3D, buildBeard3D, buildProp3D, solveLegIK, solveArmIK } = await import('../kit/engine/actor3d.js');
 const { M, walkCycle } = await import('../kit/engine/motion.js');
 const { NOINK } = await import('../kit/engine/ink.js');
 
@@ -283,4 +283,79 @@ test('Actor3D 2-bone arm IK locks hand socket to local and world targets cleanly
   assert.equal(shellActor.torsoMesh.layers.isEnabled(NOINK), true);
   shellActor.dispose();
   actor.dispose();
+});
+
+test('upgraded custom details: linear torso UVs, object-space chin contour, 14 hats, 3 beard styles, 15 outlined props & soot', () => {
+  // 1. Original proportions preserved & torso linear height UVs strictly monotonic [0..1]
+  const actor = new Actor3D({
+    jacket: '#3ec4a8', pantsCap: '#453838', bandana: '#cf3832', suspenders: '#4e372e', pocket: true,
+    hat: 'conductor', cape: '#c8342e', dress: '#5a8fc2', beard: '#8c552b', beardStyle: 'royal',
+  }, { renderMode: 'D', lightStyle: 'ricks' });
+  assert.equal(actor.build.headR, 0.265);
+  assert.equal(actor.build.torsoR, 0.205);
+  assert.equal(actor.build.legLen, 0.72);
+
+  const tPos = actor.torsoMesh.geometry.attributes.position;
+  const tUv = actor.torsoMesh.geometry.attributes.uv;
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < tPos.count; i++) {
+    const y = tPos.getY(i);
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  for (let i = 0; i < tPos.count; i++) {
+    const expectedV = (tPos.getY(i) - minY) / (maxY - minY);
+    assert.ok(Math.abs(tUv.getY(i) - expectedV) < 1e-4, `torso UV v mismatch at vertex ${i}`);
+  }
+
+  // 2. Object-space chin contour + env-aware soft cel cache key + uniform shells on cape/skirt/beard/props
+  const headKey = actor.headMesh.material.customProgramCacheKey();
+  assert.ok(headKey.includes('chin2_obj_') && headKey.includes('flatCel2_env_'), `unexpected head material key: ${headKey}`);
+  // Mode B non-ricks standard material chains customProgramCacheKey with bound `this` (no TypeError!)
+  const modeBStd = new Actor3D({ jacket: '#556677' }, { renderMode: 'B', lightStyle: 'bright' });
+  const stdKey = modeBStd.headMesh.material.customProgramCacheKey();
+  assert.ok(typeof stdKey === 'string' && stdKey.includes('chin2_obj_'), `Mode B standard head key broken: ${stdKey}`);
+  modeBStd.dispose();
+  assert.ok(actor.cape && actor.cape.children.length >= 1 && actor.cape.layers.isEnabled(NOINK), 'cape must have outline shell on NOINK');
+  assert.ok(actor.skirt && actor.skirt.children.length >= 1 && actor.skirt.layers.isEnabled(NOINK), 'skirt must have outline shell on NOINK');
+  assert.ok(actor.beardGroup && countMeshes(actor.beardGroup) >= 2, 'sculpted beard must include mesh + outline shell');
+
+  // 3. Auto-outlined built-in props including new shield & cane
+  actor.applyState({ propL: 'shield', propR: 'cane', soot: 0.7 });
+  assert.ok(actor.armL.propObj && countMeshes(actor.armL.propObj) >= 2, 'shield should attach mesh + outline shell');
+  assert.ok(actor.armR.propObj && countMeshes(actor.armR.propObj) >= 4, 'cane should attach shaft+knob + outline shells');
+  const kSoot = actor.faceKey;
+  actor.applyState({ propL: 'shield', propR: 'cane', soot: 0.0 });
+  assert.notEqual(actor.faceKey, kSoot, 'changing soot must invalidate faceKey');
+  actor.dispose();
+
+  // 4. All 14 hats (including conductor, knight_helm, helmetStyle='roman', seamless 5-point crown) + 3 beard styles + 15 props
+  for (const hat of ['beanie', 'conductor', 'fedora', 'bowler', 'flatcap', 'cap', 'tophat', 'shako', 'shako_tall', 'beret', 'bonnet', 'helmet', 'knight_helm', 'crown']) {
+    const h = buildHat3D({ hat, hatCol: '#445566', hatBand: '#eab834' }, 'D', 0.265, true);
+    assert.ok(h && countMeshes(h) >= 1, `hat '${hat}' produced no meshes`);
+  }
+  const romanHelm = buildHat3D({ hat: 'helmet', helmetStyle: 'roman' }, 'D', 0.265, true);
+  assert.ok(romanHelm && countMeshes(romanHelm) >= 3);
+  for (const beardStyle of ['royal', 'short', 'long']) {
+    const bd = buildBeard3D({ beard: '#8c552b', beardStyle }, 'D', 0.265, true);
+    assert.ok(bd && countMeshes(bd) >= 1, `beardStyle '${beardStyle}' produced no meshes`);
+  }
+  for (const prop of ['shovel', 'pickaxe', 'broken_pickaxe', 'coin', 'goldnugget', 'moneybag', 'moneybag_gbp', 'lantern', 'sword', 'shield', 'cane', 'rifle', 'hammer', 'cup', 'book']) {
+    const p = buildProp3D(prop, 'D', true);
+    assert.ok(p && countMeshes(p) >= 1, `prop '${prop}' produced no meshes`);
+  }
+
+  // 5. All new & upgraded costume combos construct cleanly (waistcoat, armor, royalRobe, apron, toga)
+  for (const outfit of [
+    { build: 'stout', jacket: '#dba724', waistcoat: true, watchChain: true, pantsCap: true, hat: 'bowler' },
+    { armor: '#a3b1bf', armorCross: '#cc332e', hat: 'knight_helm', cape: '#c8342e' },
+    { royalRobe: '#8c2246', robeTrim: '#eab834', tunic: '#f2e8da', hat: 'crown', beard: '#8c552b' },
+    { jacket: '#6e523a', apron: '#d9ccb2', hat: 'beret', soot: 0.5 },
+    { jacket: '#f4efe2', toga: '#cfa03a', hat: 'hair_curly' },
+  ]) {
+    const a = new Actor3D(outfit, { renderMode: 'D', lightStyle: 'ricks' });
+    assert.equal(a.torsoTex.image.width, 1024);
+    assert.equal(a.torsoTex.image.height, 1024);
+    a.dispose();
+  }
 });

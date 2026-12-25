@@ -43,9 +43,9 @@ ffprobe -v error -show_entries format=duration -show_entries stream=width,height
 
 if (Test-Path "short_qa.py") {
   if (Test-Path "work\shots.json") {
-    python short_qa.py $F out/qa_clean work/shots.json
+    python short_qa.py $F out/qa_clean work/shots.json --cam
   } else {
-    python short_qa.py $F out/qa_clean
+    python short_qa.py $F out/qa_clean --cam
   }
 } else {
   $dur = [double](ffprobe -v error -show_entries format=duration -of csv=p=0 $F)

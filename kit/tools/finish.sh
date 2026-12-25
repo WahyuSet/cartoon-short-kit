@@ -26,9 +26,9 @@ fi
 ffprobe -v error -show_entries format=duration -show_entries stream=width,height,r_frame_rate -of compact "$F"
 if [ -f short_qa.py ]; then
   if [ -f work/shots.json ]; then
-    python3 short_qa.py "$F" out/qa_clean work/shots.json 2>/dev/null || python short_qa.py "$F" out/qa_clean work/shots.json
+    python3 short_qa.py "$F" out/qa_clean work/shots.json --cam 2>/dev/null || python short_qa.py "$F" out/qa_clean work/shots.json --cam
   else
-    python3 short_qa.py "$F" out/qa_clean 2>/dev/null || python short_qa.py "$F" out/qa_clean
+    python3 short_qa.py "$F" out/qa_clean --cam 2>/dev/null || python short_qa.py "$F" out/qa_clean --cam
   fi
 fi
 echo "CLEAN_MASTER $F"

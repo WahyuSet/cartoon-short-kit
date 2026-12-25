@@ -44,6 +44,7 @@ if (process.env.RESUME) {
 if (!frames.length) { console.log('done 0 frames (all cached)'); process.exit(0); }
 
 const root = process.env.WEB ? path.resolve(process.env.WEB) : path.resolve('web');
+const workDir = path.resolve('work');
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const findSharedPbrDir = () => {
@@ -112,6 +113,11 @@ const srv = http.createServer((q, s) => {
     const shared = safeResolve(sharedAssetsDir, assetSub);
     if (!shared) { s.writeHead(403); return s.end(); }
     p = shared;
+  } else if ((!fs.existsSync(p) || fs.statSync(p).isDirectory()) && rel.startsWith('/work/') && fs.existsSync(workDir)) {
+    const workSub = rel.slice('/work'.length);
+    const localWork = safeResolve(workDir, workSub);
+    if (!localWork) { s.writeHead(403); return s.end(); }
+    p = localWork;
   }
 
   if (!fs.existsSync(p) || fs.statSync(p).isDirectory()) { s.writeHead(404); return s.end(); }
@@ -197,6 +203,19 @@ const chunks = Array.from({ length: numWorkers }, (_, i) => {
 });
 
 const runAudit = process.env.AUDIT === '1' || (process.env.AUDIT !== '0' && frames.length <= 60);
+let auditFailed = false;
+if (runAudit) {
+  const camAudit = await firstPg.evaluate(() => (typeof window.auditCameras === 'function' ? window.auditCameras() : null));
+  if (camAudit && Array.isArray(camAudit.reports) && camAudit.reports.length) {
+    if (camAudit.ok) {
+      console.log(`CAM AUDIT OK (${camAudit.reports.length} shots: 0 shakes, 0 jumps, <=1 peak/shot)`);
+    } else {
+      auditFailed = true;
+      for (const msg of camAudit.failures.slice(0, 20)) console.log(`CAM AUDIT WARN: ${msg}`);
+    }
+  }
+}
+
 const t0 = Date.now();
 const workerAudits = await Promise.all(pages.map((pg, idx) => pg.evaluate(async ([list, q, doAudit]) => {
   if (window.location.hash === '#nd') window.DEBUG_ND = 1;
@@ -208,7 +227,9 @@ const workerAudits = await Promise.all(pages.map((pg, idx) => pg.evaluate(async 
     window.renderFrame(f);
     if (doAudit && typeof window.auditFrame === 'function') {
       const a = window.auditFrame();
-      if (a && (a.collisions.length || a.reachOverflows.length)) warns.push({ f, ...a });
+      if (a && (a.collisions?.length || a.reachOverflows?.length || a.framing?.length || a.footSinks?.length)) {
+        warns.push({ f, ...a });
+      }
     }
     const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', q));
     const req = fetch(`/_frame?f=${f}`, { method: 'POST', body: blob }).then((r) => {
@@ -224,15 +245,21 @@ const workerAudits = await Promise.all(pages.map((pg, idx) => pg.evaluate(async 
 if (runAudit) {
   const warns = workerAudits.flat().sort((a, b) => a.f - b.f);
   if (warns.length) {
+    auditFailed = true;
     for (const w of warns) {
       const parts = [
-        ...w.collisions.map((c) => `collide ${c.actor}<->${c.obstacle} (${c.overlap}m)`),
-        ...w.reachOverflows.map((r) => `reach ${r.id}.${r.side} (+${r.excess.toFixed(2)}m)`),
+        ...(w.collisions || []).map((c) => `collide ${c.actor}<->${c.obstacle} (${c.overlap}m)`),
+        ...(w.reachOverflows || []).map((r) => `reach ${r.id}.${r.side} (+${r.excess.toFixed(2)}m)`),
+        ...(w.framing || []).map((fr) => `frame ${fr.actor} [${fr.reason}] ndc=(${fr.ndcX},${fr.ndcY})`),
+        ...(w.footSinks || []).map((fs) => `footSink ${fs.actor} (-${fs.depth}m @ y=${fs.y})`),
       ];
       console.log(`AUDIT WARN f${String(w.f).padStart(4, '0')}: ${parts.join('; ')}`);
     }
   } else {
-    console.log('AUDIT OK: 0 collisions, 0 reach overflows');
+    console.log('AUDIT OK: 0 collisions, 0 reach overflows, 0 framing issues, 0 foot sinks');
+  }
+  if (auditFailed && process.env.AUDIT_STRICT === '1') {
+    process.exitCode = 1;
   }
 }
 

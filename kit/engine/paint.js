@@ -1,6 +1,7 @@
 // Hand-painted Canvas2D textures (deterministic, cached).
 // *HD painters return cached THREE.CanvasTexture; helper tex() wraps HTMLCanvasElement or clones a Texture with repeat.
 import * as THREE from './lib/three.module.js';
+import { NOINK } from './ink.js';
 
 export const rng = (seed) => {
   let s = (seed * 9301 + 49297) % 233280 || 1;
@@ -1182,3 +1183,263 @@ export const fireRicksTex = () => ctex('rc_fire', 256, 256, (g) => {
   tongue(176, 240, 58, 138, '#ff6e1c'); tongue(128, 240, 66, 136, '#ffa822');
   tongue(128, 240, 38, 86, '#fff088');
 });
+
+// ---------------- Painterly Maquette Materials, Halo & Contact Blobs ----------------
+const _hasDom = () => typeof document !== 'undefined' && typeof document.createElement === 'function';
+const _hexStr = (c) => '#' + c.getHexString();
+const _prnd = (s) => () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+const _paintedWoodCache = new Map();
+const _paintedStoneCache = new Map();
+
+/** Hand-painted wood planks MeshStandardMaterial (bevel highlights, grain, nails, joint-only bump map, box projection). */
+export function paintedWoodMat(o = {}) {
+  const M = o.metros ?? 1.8;
+  const caja = o.caja !== false;
+  let col = null, bump = null;
+  if (_hasDom()) {
+    const key = JSON.stringify({
+      base: o.base || '#cf9354', junta: o.junta || null, px: o.px ?? 1024, metros: M,
+      ancho: o.ancho ?? 0.22, largo: o.largo ?? 2.2, variacion: o.variacion ?? 0.07,
+      juntaAncho: o.juntaAncho ?? 0.012, canto: o.canto ?? 0.22, veta: o.veta ?? 1,
+      clavos: o.clavos !== false, vertical: Boolean(o.vertical), semilla: o.semilla ?? 7,
+    });
+    let T = _paintedWoodCache.get(key);
+    if (!T) {
+      const W = o.px ?? 1024, n = Math.max(2, Math.round(M / (o.ancho ?? 0.22))), a = W / n, ppm = W / M;
+      const R = _prnd(((o.semilla ?? 7) * 7919) % 2147483646 || 1);
+      const [c, g] = cv(W, W);
+      const [b, gb] = cv(W, W);
+      gb.fillStyle = '#fff'; gb.fillRect(0, 0, W, W);
+
+      const base = new THREE.Color(o.base || '#cf9354');
+      const jun = o.junta ? new THREE.Color(o.junta) : base.clone().multiplyScalar(0.26);
+      const vari = o.variacion ?? 0.07, jA = Math.max(3, (o.juntaAncho ?? 0.012) * ppm), canto = o.canto ?? 0.22;
+      const hsl = { h: 0, s: 0, l: 0 }; base.getHSL(hsl);
+      const largo = (o.largo ?? 2.2) * ppm;
+      const wrap = (x0, x1, fn) => { fn(x0, x1); fn(x0 - W, x1 - W); fn(x0 + W, x1 + W); };
+
+      for (let i = 0; i < n; i++) {
+        const y0 = i * a, cortes = [];
+        const m = largo > 0 ? Math.max(1, Math.round(W / largo)) : 0, off = R() * (W / Math.max(1, m));
+        if (m) {
+          for (let j = 0; j < m; j++) cortes.push(off + (j + (R() - 0.5) * 0.3) * (W / m));
+          cortes.push(cortes[0] + W);
+        } else {
+          cortes.push(0, W);
+        }
+        for (let k = 0; k < cortes.length - 1; k++) {
+          const x0 = cortes[k], x1 = cortes[k + 1];
+          const cl = base.clone().setHSL(
+            hsl.h + (R() - 0.5) * 0.014,
+            hsl.s * (0.93 + 0.12 * R()),
+            Math.min(0.9, hsl.l * (1 + (R() - 0.5) * 2 * vari)),
+          );
+          wrap(x0, x1, (u0, u1) => {
+            const gr = g.createLinearGradient(u0, 0, u1, 0);
+            gr.addColorStop(0, _hexStr(cl.clone().multiplyScalar(0.96)));
+            gr.addColorStop(0.5, _hexStr(cl));
+            gr.addColorStop(1, _hexStr(cl.clone().multiplyScalar(1.03)));
+            g.fillStyle = gr; g.fillRect(u0, y0, u1 - u0, a);
+            g.fillStyle = `rgba(255,242,216,${canto})`; g.fillRect(u0, y0 + jA * 0.5, u1 - u0, Math.max(3, a * 0.075));
+            g.fillStyle = `rgba(55,28,12,${canto * 0.48})`; g.fillRect(u0, y0 + a - jA * 0.5 - Math.max(3, a * 0.06), u1 - u0, Math.max(3, a * 0.06));
+          });
+          const nv = Math.round((o.veta ?? 1) * (2 + R() * 2.2));
+          for (let v = 0; v < nv; v++) {
+            const yv = y0 + a * (0.2 + 0.6 * R()), amp = a * (0.04 + 0.07 * R()), fase = R() * TAU, lam = (0.45 + 0.55 * R()) * W;
+            const s0 = x0 + (x1 - x0) * R() * 0.35, s1 = x1 - (x1 - x0) * R() * 0.25, al = 0.22 + 0.18 * R();
+            wrap(s0, s1, (u0, u1) => {
+              g.strokeStyle = `rgba(${Math.round(jun.r * 230)},${Math.round(jun.g * 230)},${Math.round(jun.b * 230)},${al})`;
+              g.lineWidth = Math.max(1.5, W / 420) * (0.8 + 0.5 * R()); g.lineCap = 'round'; g.beginPath();
+              for (let x = u0; x <= u1; x += 8) {
+                const y = yv + amp * Math.sin(((x - u0) / lam) * TAU + fase);
+                if (x === u0) g.moveTo(x, y); else g.lineTo(x, y);
+              }
+              g.stroke();
+            });
+          }
+          if (m) wrap(x0, x1, (u0) => {
+            g.fillStyle = _hexStr(jun); g.fillRect(u0 - jA * 0.5, y0, jA, a);
+            gb.fillStyle = '#000'; gb.fillRect(u0 - jA * 0.5, y0, jA, a);
+            g.fillStyle = `rgba(255,240,215,${canto * 0.8})`; g.fillRect(u0 + jA * 0.5, y0, Math.max(2, jA * 0.6), a);
+            if (o.clavos !== false) {
+              for (const f of [0.28, 0.72]) for (const dx of [-1, 1]) {
+                const cx = u0 + dx * Math.max(jA * 2.2, a * 0.14), cy = y0 + a * f, r = Math.max(2.2, a * 0.036);
+                g.fillStyle = _hexStr(jun.clone().multiplyScalar(0.8)); g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
+                g.fillStyle = 'rgba(255,245,225,0.4)'; g.beginPath(); g.arc(cx - r * 0.3, cy - r * 0.3, r * 0.35, 0, TAU); g.fill();
+              }
+            }
+          });
+        }
+        g.fillStyle = _hexStr(jun); g.fillRect(0, y0 - jA * 0.5, W, jA); if (i === 0) g.fillRect(0, W - jA * 0.5, W, jA);
+        gb.fillStyle = '#000'; gb.fillRect(0, y0 - jA * 0.5, W, jA); if (i === 0) gb.fillRect(0, W - jA * 0.5, W, jA);
+      }
+      const [bb, gbb] = cv(W, W);
+      gbb.filter = `blur(${Math.max(1, jA * 0.55)}px)`; gbb.drawImage(b, 0, 0);
+      const mk = (cnv, srgb) => {
+        const t = new THREE.CanvasTexture(cnv);
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.anisotropy = 8;
+        if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+      const tCol = mk(c, true), tBump = mk(bb, false);
+      if (o.vertical) { for (const t of [tCol, tBump]) { t.center.set(0.5, 0.5); t.rotation = Math.PI / 2; } }
+      T = { col: tCol, bump: tBump };
+      _paintedWoodCache.set(key, T);
+    }
+    col = T.col;
+    bump = T.bump;
+  }
+  const m = new THREE.MeshStandardMaterial({
+    color: col ? '#ffffff' : (o.base || '#cf9354'),
+    map: col, bumpMap: bump, bumpScale: o.relieve ?? 0.035,
+    roughness: o.rugo ?? 0.80, metalness: 0, envMapIntensity: o.env ?? 0.32,
+  });
+  if (caja) {
+    const U = { uEsc: { value: 1 / M } };
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = 'uniform float uEsc;\n' + sh.vertexShader.replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+        { vec3 an = abs(normal); vec2 q = an.x > an.y && an.x > an.z ? position.zy : (an.y > an.z ? position.xz : position.xy);
+          q *= uEsc;
+          #ifdef USE_MAP
+            vMapUv = (mapTransform * vec3(q, 1.0)).xy;
+          #endif
+          #ifdef USE_BUMPMAP
+            vBumpMapUv = (bumpMapTransform * vec3(q, 1.0)).xy;
+          #endif
+        }`,
+      );
+    };
+    m.customProgramCacheKey = () => 'paintedWoodBox';
+  }
+  return m;
+}
+
+/** Hand-painted stone / plaster MeshStandardMaterial (soft horizontal strata + meandering vertical cracks + painted light lip). */
+export function paintedStoneMat(o = {}) {
+  const M = o.metros ?? 4.5;
+  const caja = o.caja !== false;
+  let col = null;
+  if (_hasDom()) {
+    const key = JSON.stringify({
+      base: o.base || '#d4c3aa', px: o.px ?? 1024, grietas: o.grietas ?? 14, semilla: o.semilla ?? 3,
+    });
+    col = _paintedStoneCache.get(key);
+    if (!col) {
+      const W = o.px ?? 1024, R = _prnd(((o.semilla ?? 3) * 7919) % 2147483646 || 1);
+      const base = new THREE.Color(o.base || '#d4c3aa');
+      const osc = base.clone().multiplyScalar(0.62);
+      const cla = base.clone().lerp(new THREE.Color('#fff1dc'), 0.35);
+      const [c, g] = cv(W, W);
+      g.fillStyle = _hexStr(base); g.fillRect(0, 0, W, W);
+      for (let i = 0; i < 9; i++) {
+        const y = R() * W, h = W * (0.03 + 0.08 * R()), k = R() < 0.5 ? osc : cla;
+        g.fillStyle = `rgba(${Math.round(k.r * 255)},${Math.round(k.g * 255)},${Math.round(k.b * 255)},${0.12 + 0.1 * R()})`;
+        for (const dy of [0, -W, W]) g.fillRect(0, y + dy, W, h);
+      }
+      const ng = o.grietas ?? 14;
+      for (let i = 0; i < ng; i++) {
+        const x0 = R() * W, y0 = R() * W, L = W * (0.3 + 0.6 * R()), amp = W * 0.015 * (0.5 + R());
+        const w = Math.max(2, W / 300) * (0.7 + 1.3 * R());
+        for (const dx of [0, -W, W]) for (const dy of [0, -W, W]) {
+          g.lineCap = 'round';
+          g.lineWidth = w;
+          g.strokeStyle = `rgba(${Math.round(osc.r * 230)},${Math.round(osc.g * 230)},${Math.round(osc.b * 230)},0.55)`;
+          g.beginPath();
+          for (let y = 0; y <= L; y += 10) {
+            const x = x0 + dx + amp * Math.sin(y / (W * 0.07) + i);
+            if (y === 0) g.moveTo(x, y0 + dy + y); else g.lineTo(x, y0 + dy + y);
+          }
+          g.stroke();
+          g.lineWidth = w * 0.6;
+          g.strokeStyle = `rgba(${Math.round(cla.r * 255)},${Math.round(cla.g * 255)},${Math.round(cla.b * 255)},0.35)`;
+          g.beginPath();
+          for (let y = 0; y <= L; y += 10) {
+            const x = x0 + dx + w * 1.4 + amp * Math.sin(y / (W * 0.07) + i);
+            if (y === 0) g.moveTo(x, y0 + dy + y); else g.lineTo(x, y0 + dy + y);
+          }
+          g.stroke();
+        }
+      }
+      col = new THREE.CanvasTexture(c);
+      col.wrapS = col.wrapT = THREE.RepeatWrapping;
+      col.anisotropy = 8;
+      col.colorSpace = THREE.SRGBColorSpace;
+      _paintedStoneCache.set(key, col);
+    }
+  }
+  const m = new THREE.MeshStandardMaterial({
+    color: col ? '#ffffff' : (o.base || '#d4c3aa'),
+    map: col, roughness: o.rugo ?? 0.90, metalness: 0, envMapIntensity: o.env ?? 0.28,
+  });
+  if (caja) {
+    const U = { uEsc: { value: 1 / M } };
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = 'uniform float uEsc;\n' + sh.vertexShader.replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+        { vec3 an = abs(normal); vec2 q = an.x > an.y && an.x > an.z ? position.zy : (an.y > an.z ? position.xz : position.xy);
+          #ifdef USE_MAP
+            vMapUv = q * uEsc;
+          #endif
+        }`,
+      );
+    };
+    m.customProgramCacheKey = () => 'paintedStoneBox';
+  }
+  return m;
+}
+
+let _haloTexCache = null;
+/** Cached soft radial sprite texture for additive lantern/sun/fire halos (use with AdditiveBlending). */
+export function texHalo() {
+  if (_haloTexCache) return _haloTexCache;
+  if (!_hasDom()) return null;
+  const [c, g] = cv(256, 256);
+  const gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.12, 'rgba(255,255,255,0.62)');
+  gr.addColorStop(0.32, 'rgba(255,255,255,0.24)');
+  gr.addColorStop(0.65, 'rgba(255,255,255,0.06)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  _haloTexCache = new THREE.CanvasTexture(c);
+  _haloTexCache.colorSpace = THREE.SRGBColorSpace;
+  return _haloTexCache;
+}
+
+let _softBlobTexCache = null;
+/** Soft radial contact-shadow decal placed on NOINK with polygonOffset to ground feet, props, and furniture cleanly. */
+export function makeContactBlob(parent, x, y, z, rx, rz, opacity = 0.42, color = '#243054') {
+  if (!_softBlobTexCache && _hasDom()) {
+    const [c, g] = cv(128, 128);
+    const gr = g.createRadialGradient(64, 64, 2, 64, 64, 62);
+    gr.addColorStop(0, 'rgba(255,255,255,0.95)');
+    gr.addColorStop(0.32, 'rgba(255,255,255,0.52)');
+    gr.addColorStop(0.68, 'rgba(255,255,255,0.16)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    _softBlobTexCache = new THREE.CanvasTexture(c);
+  }
+  const mat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(color),
+    alphaMap: _softBlobTexCache,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+  });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(2 * rx, 2 * rz), mat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(x, y + 0.008, z);
+  m.layers.set(NOINK);
+  m.userData.depthSkip = true;
+  m.renderOrder = 1;
+  if (parent) parent.add(m);
+  return m;
+}

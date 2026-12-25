@@ -36,9 +36,41 @@ export const spline = (pts, u) => {
   return [axis(0), axis(1), axis(2)];
 };
 
+/** Normalized cumulative Gaussian speed table so a camera move accelerates smoothly to ONE peak and eases out. */
+export const gaussianBell = (lengthFrames, center = 0.5, sigma = 0.2, floor = 0) => {
+  const n = Math.max(1, Math.round(lengthFrames));
+  const sig = Math.max(1e-4, sigma);
+  const arr = [0];
+  let sum = 0;
+  for (let i = 1; i <= n; i++) {
+    const u = (i - 0.5) / n;
+    const d = (u - center) / sig;
+    sum += floor + Math.exp(-0.5 * d * d);
+    arr.push(sum);
+  }
+  const inv = sum > 1e-12 ? 1 / sum : 1 / n;
+  return arr.map((v, i) => (sum > 1e-12 ? v * inv : i / n));
+};
+
+/** Linearly sample a normalized bell table at fractional `frameOffset` (0 .. table.length - 1). */
+export const sampleBell = (table, frameOffset) => {
+  if (!table || table.length === 0) return 0;
+  if (table.length === 1) return table[0];
+  const maxIdx = table.length - 1;
+  const x = clamp(frameOffset, 0, maxIdx);
+  const i0 = Math.floor(x);
+  const i1 = Math.min(maxIdx, i0 + 1);
+  return table[i0] + (table[i1] - table[i0]) * (x - i0);
+};
+
+/** 1-frame impact zoom accent (+1.7% to +2.7% zoom on exact hitF, returning to baseline on hitF + 1). */
+export const zoomAccent = (fov, f, hitF, pct = 2.2) =>
+  Math.abs(f - hitF) < 0.5 ? fov / (1 + pct / 100) : fov;
+
 /** Keyframed camera {f, pos, look, fov, roll (deg), ease?, path?, lookPath?, fovKick?, bank?}.
- *  Every hold creeps (gentle push-in) so nothing freezes; kicks add decaying impact flip-shakes. */
-export const camFromKeys = (K, f, { creep = 0.0012, kicks = [] } = {}) => {
+ *  Every hold creeps (gentle push-in) so nothing freezes; `accents` adds clean 1-frame impact zooms
+ *  (preferred over legacy 7-frame `kicks` flip-shakes). */
+export const camFromKeys = (K, f, { creep = 0.0012, kicks = [], accents = [] } = {}) => {
   if (!K || K.length === 0) return { pos: [0, 1.6, 5], look: [0, 1.5, 0], fov: 40, roll: 0 };
   let c;
   if (K.length === 1 || f <= K[0].f) {
@@ -69,6 +101,9 @@ export const camFromKeys = (K, f, { creep = 0.0012, kicks = [] } = {}) => {
     };
   }
   c.fov *= 1 - creep * Math.max(0, f - K[0].f) * 0.15;
+  for (const a of accents) {
+    if (a && typeof a.f === 'number') c.fov = zoomAccent(c.fov, f, a.f, a.pct ?? 2.2);
+  }
   for (const k of kicks) {
     const dur = k.dur || 7;
     const d = f - k.f;
@@ -81,13 +116,19 @@ export const camFromKeys = (K, f, { creep = 0.0012, kicks = [] } = {}) => {
   return c;
 };
 
-/** Blend two camera states { pos, look, fov, roll } smoothly with factor t. */
-export const lerpCam = (a, b, t) => ({
-  pos: lerp3(a.pos, b.pos, t),
-  look: lerp3(a.look, b.look, t),
-  fov: lerp(a.fov, b.fov, t),
-  roll: lerp(a.roll || 0, b.roll || 0, t),
-});
+/** Blend two camera states { pos, look, fov, roll, lensK? } smoothly with factor t. */
+export const lerpCam = (a, b, t) => {
+  const out = {
+    pos: lerp3(a.pos, b.pos, t),
+    look: lerp3(a.look, b.look, t),
+    fov: lerp(a.fov, b.fov, t),
+    roll: lerp(a.roll || 0, b.roll || 0, t),
+  };
+  if (a.lensK !== undefined || b.lensK !== undefined) {
+    out.lensK = lerp(a.lensK || 0, b.lensK || 0, t);
+  }
+  return out;
+};
 
 /** Dynamic tracking camera following a moving subject at targetPos [x, y, z]. */
 export const camTrack = (targetPos, offset = [0, 2.0, 4.5], { lookOffset = [0, 1.35, 0], fov = 40, roll = 0, lookTarget = null } = {}) => {
@@ -277,4 +318,468 @@ export const beatSwitch = (f, beats, { trans = 8, ease = 'back' } = {}) => {
   const rawT = idx === 0 ? 1 : ramp(f, cur.f, cur.f + span);
   const easeFn = M[cur.ease || ease] || M.back;
   return { prev, cur, t: idx === 0 ? 1 : easeFn(rawT), rawT, index: idx };
+};
+
+// ---------- Word-anchored timing, 9-viseme syllable lip-sync & blink-hidden expression swap ----------
+const _cleanWord = (s) => String(s || '')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase()
+  .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
+
+function _normalizeWords(raw, fps = 30) {
+  const list = Array.isArray(raw)
+    ? raw
+    : (raw && Array.isArray(raw.words) ? raw.words : (raw && Array.isArray(raw.subtitles) ? raw.subtitles : []));
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rawText = String(item.w ?? item.word ?? item.t ?? item.text ?? '').trim();
+    if (!rawText) continue;
+    const f0 = item.f0 !== undefined ? Number(item.f0) : Math.round(Number(item.s ?? item.start ?? 0) * fps);
+    const f1 = item.f1 !== undefined ? Number(item.f1) : Math.max(f0 + 1, Math.round(Number(item.e ?? item.end ?? 0) * fps));
+    const tokens = rawText.split(/\s+/).filter(Boolean);
+    if (tokens.length <= 1) {
+      out.push({ text: rawText, clean: _cleanWord(rawText), f0, f1 });
+    } else {
+      const span = Math.max(1, f1 - f0);
+      tokens.forEach((tok, idx) => {
+        const a = f0 + (span * idx) / tokens.length;
+        const b = f0 + (span * (idx + 1)) / tokens.length;
+        out.push({ text: tok, clean: _cleanWord(tok), f0: Math.round(a), f1: Math.max(Math.round(a) + 1, Math.round(b)) });
+      });
+    }
+  }
+  return out;
+}
+
+/** Find the start frame of the Nth occurrence (1-indexed) of a word in work/words.json or subtitles.json. */
+export const wordFrame = (words, query, occurrence = 1, fps = 30) => {
+  const target = _cleanWord(query);
+  if (!target) return -1;
+  const list = _normalizeWords(words, fps);
+  let seen = 0;
+  for (const w of list) {
+    if (w.clean === target) {
+      seen++;
+      if (seen === occurrence) return w.f0;
+    }
+  }
+  return -1;
+};
+
+/** Bind a word list once and anchor beats cleanly: const clk = createWordClock(words); clk.W('boom'), clk.at('boom', -4). */
+export const createWordClock = (words, fps = 30) => {
+  const norm = _normalizeWords(words, fps);
+  const W = (query, occurrence = 1) => {
+    const target = _cleanWord(query);
+    if (!target) return -1;
+    let seen = 0;
+    for (const w of norm) {
+      if (w.clean === target) {
+        seen++;
+        if (seen === occurrence) return w.f0;
+      }
+    }
+    return -1;
+  };
+  const at = (query, offsetF = 0, occurrence = 1) => {
+    const base = W(query, occurrence);
+    return base < 0 ? -1 : base + offsetF;
+  };
+  const span = (w0, w1, occ0 = 1, occ1 = 1) => [W(w0, occ0), W(w1, occ1)];
+  return { words: norm, W, at, span };
+};
+
+function _syllables(word) {
+  const clean = _cleanWord(word);
+  const out = [];
+  const re = /([^aeiouy]*)([aeiouy]+)/g;
+  let m;
+  while ((m = re.exec(clean))) {
+    const cons = m[1], v = m[2][0];
+    const vowel = v === 'a' ? 'A' : v === 'e' ? 'E' : (v === 'i' || v === 'y') ? 'I' : v === 'o' ? 'O' : 'U';
+    const close = /[mbp]/.test(cons) ? 'M' : /[fv]/.test(cons) ? 'F' : /[lntd]/.test(cons) ? 'L' : null;
+    out.push({ vowel, close });
+  }
+  return out.length ? out : [{ vowel: 'E', close: null }];
+}
+
+/** Pure 9-viseme syllable lip-sync at frame f driven by work/words.json ({ w, s, e } or { t, f0, f1 }). */
+export const visemeAt = (f, words, fps = 30) => {
+  const list = Array.isArray(words) && words.length > 0 && words[0] && words[0].clean !== undefined
+    ? words
+    : _normalizeWords(words, fps);
+  for (const w of list) {
+    if (f < w.f0 || f >= w.f1) continue;
+    const syls = _syllables(w.clean || w.text);
+    const dur = (w.f1 - w.f0) / syls.length;
+    const idx = Math.min(syls.length - 1, Math.floor((f - w.f0) / dur));
+    const s = syls[idx];
+    const viseme = s.close && dur >= 2 && (f - (w.f0 + idx * dur)) < 1 ? s.close : s.vowel;
+    return { viseme, speaking: true, word: w.text };
+  }
+  return { viseme: 'closed', speaking: false, word: '' };
+};
+
+/** Hide an expression swap inside a natural blink (t in 0..1): blink peaks at t=0.42 where expr flips cleanly. */
+export const swapExpr = (exprA, exprB, t) => {
+  const q = clamp(t, 0, 1);
+  if (q <= 0) return { expr: exprA, blink: 0, mouthScale: 1 };
+  if (q >= 1) return { expr: exprB, blink: 0, mouthScale: 1 };
+  const blink = q < 0.25 ? 0 : q < 0.42 ? (q - 0.25) / 0.17 : q < 0.60 ? 1 - (q - 0.42) / 0.18 : 0;
+  const mouthScale = q < 0.50 ? 1 : q < 0.68 ? 1 - 0.4 * ((q - 0.50) / 0.18) : 0.6 + 0.4 * clamp((q - 0.68) / 0.22);
+  return { expr: q < 0.42 ? exprA : exprB, blink, mouthScale };
+};
+
+// ---------- Advanced pure-math camera choreography (whipCam SLERP, viajeCam Hermite, orbitCam, pushCam, fgPos) ----------
+const _vSub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const _vLen = (v) => Math.hypot(v[0], v[1], v[2]);
+const _vNorm = (v) => { const l = _vLen(v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const _vDot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const _vCross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+function _slerpDir(da, db, k) {
+  const dot = clamp(_vDot(da, db), -1, 1);
+  if (dot > 0.9999) return _vNorm(lerp3(da, db, k));
+  const theta = Math.acos(dot);
+  let axis = _vCross(da, db);
+  if (_vLen(axis) < 1e-6) {
+    // 180-degree opposite view: rotate horizontally around world Y
+    axis = _vCross(da, Math.abs(da[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]);
+  }
+  axis = _vNorm(axis);
+  const ang = theta * k, c = Math.cos(ang), s = Math.sin(ang);
+  const cr = _vCross(axis, da), d = _vDot(axis, da);
+  return _vNorm([
+    da[0] * c + cr[0] * s + axis[0] * d * (1 - c),
+    da[1] * c + cr[1] * s + axis[1] * d * (1 - c),
+    da[2] * c + cr[2] * s + axis[2] * d * (1 - c),
+  ]);
+}
+
+/** Whip-pan between two cameras along a spherical gaze arc (SLERP direction rather than linear look lerp). */
+export const whipCam = (camA, camB, t) => {
+  const u = clamp(t, 0, 1);
+  const k = u * u * (3 - 2 * u);
+  const va = _vSub(camA.look, camA.pos), vb = _vSub(camB.look, camB.pos);
+  const da = _vNorm(va), db = _vNorm(vb);
+  const dir = _slerpDir(da, db, k);
+  const pos = lerp3(camA.pos, camB.pos, k);
+  const dist = lerp(_vLen(va) || 1, _vLen(vb) || 1, k);
+  return {
+    pos,
+    look: [pos[0] + dir[0] * dist, pos[1] + dir[1] * dist, pos[2] + dir[2] * dist],
+    fov: lerp(camA.fov ?? 40, camB.fov ?? 40, k),
+    roll: lerp(camA.roll ?? 0, camB.roll ?? 0, k),
+    lensK: lerp(camA.lensK ?? camA.ojo ?? 0, camB.lensK ?? camB.ojo ?? 0, k),
+    whip: Math.sin(Math.PI * u),
+  };
+};
+
+/** Continuous multi-keyframe camera journey using non-uniform Catmull-Rom Hermite tangents.
+ *  Set stop: true on any keyframe to zero its tangent and prevent overshoot near walls/tables. */
+export const viajeCam = (keys, f) => {
+  if (!keys || keys.length === 0) return { pos: [0, 1.6, 5], look: [0, 1.5, 0], fov: 40, roll: 0, lensK: 0 };
+  const K = [...keys].sort((a, b) => a.f - b.f);
+  const n = K.length;
+  if (n === 1) {
+    const k0 = K[0];
+    return { pos: [...k0.pos], look: [...k0.look], fov: k0.fov ?? 40, roll: k0.roll ?? k0.giro ?? 0, lensK: k0.lensK ?? k0.ojo ?? 0 };
+  }
+  const tan = (get, i) => {
+    if (K[i].stop || K[i].para) return [0, 0, 0];
+    const p = get(K[i]);
+    const a = i > 0 ? get(K[i - 1]) : null;
+    const b = i < n - 1 ? get(K[i + 1]) : null;
+    if (a && b) {
+      const d0 = Math.max(1e-6, K[i].f - K[i - 1].f);
+      const d1 = Math.max(1e-6, K[i + 1].f - K[i].f);
+      return [0, 1, 2].map((j) => (((p[j] - a[j]) / d0) * d1 + ((b[j] - p[j]) / d1) * d0) / (d0 + d1));
+    }
+    if (b) {
+      const d1 = Math.max(1e-6, K[i + 1].f - K[i].f);
+      return [0, 1, 2].map((j) => (b[j] - p[j]) / d1);
+    }
+    const d0 = Math.max(1e-6, K[i].f - K[i - 1].f);
+    return [0, 1, 2].map((j) => (p[j] - a[j]) / d0);
+  };
+  const herm = (a, b, ta, tb, u, d) => {
+    const u2 = u * u, u3 = u2 * u;
+    return [0, 1, 2].map((j) =>
+      (2 * u3 - 3 * u2 + 1) * a[j]
+      + (u3 - 2 * u2 + u) * d * ta[j]
+      + (-2 * u3 + 3 * u2) * b[j]
+      + (u3 - u2) * d * tb[j]);
+  };
+  const x = clamp(f, K[0].f, K[n - 1].f);
+  let i = 0;
+  while (i < n - 2 && x >= K[i + 1].f) i++;
+  const A = K[i], B = K[Math.min(i + 1, n - 1)];
+  const d = Math.max(1e-6, B.f - A.f);
+  const u = clamp((x - A.f) / d, 0, 1);
+  const s = u * u * (3 - 2 * u);
+  const tpA = tan((k) => k.pos, i), tpB = tan((k) => k.pos, Math.min(i + 1, n - 1));
+  const tmA = tan((k) => k.look, i), tmB = tan((k) => k.look, Math.min(i + 1, n - 1));
+  const fovA = A.fov ?? 40, fovB = B.fov ?? fovA;
+  const rollA = A.roll ?? A.giro ?? 0, rollB = B.roll ?? B.giro ?? rollA;
+  const lensA = A.lensK ?? A.ojo ?? 0, lensB = B.lensK ?? B.ojo ?? lensA;
+  return {
+    pos: herm(A.pos, B.pos, tpA, tpB, u, d),
+    look: herm(A.look, B.look, tmA, tmB, u, d),
+    fov: lerp(fovA, fovB, s),
+    roll: lerp(rollA, rollB, s),
+    lensK: lerp(lensA, lensB, s),
+  };
+};
+
+const _camEase = (u, ease = 'smooth') => {
+  const x = clamp(u, 0, 1);
+  if (ease === 'linear' || ease === 'none') return x;
+  if (typeof ease === 'function') return ease(x);
+  return (M[ease] || M.smooth)(x);
+};
+
+/** Orbit around `center` at radius r and height offset h, sweeping azimuth az0 -> az1 (degrees, 0 = +Z). */
+export const orbitCam = (center, r, h, az0, az1, u, opts = {}) => {
+  const k = _camEase(u, opts.ease);
+  const a = deg(lerp(az0, az1, k));
+  const rr = lerp(r, opts.r1 ?? r, k);
+  const hh = lerp(h, opts.h1 ?? h, k);
+  return {
+    pos: [center[0] + Math.sin(a) * rr, center[1] + hh, center[2] + Math.cos(a) * rr],
+    look: [...center],
+    fov: lerp(opts.fov ?? 44, opts.fov1 ?? opts.fov ?? 44, k),
+    roll: lerp(opts.roll ?? 0, opts.roll1 ?? opts.roll ?? 0, k),
+    lensK: lerp(opts.lensK ?? 0, opts.lensK1 ?? opts.lensK ?? 0, k),
+  };
+};
+
+/** Push-in (positive frac) or pull-back (negative frac) along the line from `from` to `look`. */
+export const pushCam = (from, look, frac, u, opts = {}) => {
+  const k = _camEase(u, opts.ease);
+  return {
+    pos: lerp3(from, look, frac * k),
+    look: [...look],
+    fov: lerp(opts.fov ?? 44, opts.fov1 ?? opts.fov ?? 44, k),
+    roll: lerp(opts.roll ?? 0, opts.roll1 ?? opts.roll ?? 0, k),
+    lensK: lerp(opts.lensK ?? 0, opts.lensK1 ?? opts.lensK ?? 0, k),
+  };
+};
+
+/** Floor [x, z] coordinate `dist` metres ahead of camera and `side` metres to screen-right (for foreground framing props). */
+export const fgPos = (cam, dist, side = 0) => {
+  let fx = cam.look[0] - cam.pos[0];
+  let fz = cam.look[2] - cam.pos[2];
+  const l = Math.hypot(fx, fz);
+  if (l > 1e-6) { fx /= l; fz /= l; } else { fx = 0; fz = -1; }
+  const rx = -fz, rz = fx;
+  return [cam.pos[0] + fx * dist + rx * side, cam.pos[2] + fz * dist + rz * side];
+};
+
+/** Subtle deterministic handheld camera breathing (1-2 cm) with optional seamless loop taper at start/end. */
+export const handheldDrift = (cam, f, { amp = 0.012, lookScale = 1.5, loopTotal = 0, taperFrames = 24 } = {}) => {
+  const env = loopTotal > 0
+    ? Math.min(1, clamp(f / Math.max(1, taperFrames)), clamp((loopTotal - f) / Math.max(1, taperFrames)))
+    : 1;
+  const a = amp * env;
+  const pulse = (t, s) => [
+    s * Math.sin(t * 0.071 + 1.3) + 0.5 * s * Math.sin(t * 0.173),
+    0.7 * s * Math.sin(t * 0.093 + 0.4),
+    s * Math.sin(t * 0.057 + 2.1),
+  ];
+  const p = pulse(f, a);
+  const m = pulse(f + 400, a * lookScale);
+  const look = cam.look || cam.mira || [0, 0, 0];
+  return {
+    ...cam,
+    pos: [cam.pos[0] + p[0], cam.pos[1] + p[1], cam.pos[2] + p[2]],
+    look: [look[0] + m[0], look[1] + m[1], look[2] + m[2]],
+  };
+};
+
+/** Place a look point at fixed distance `dist` along the ray from `pos` toward a distant `target` (prevents look-lerp explosions). */
+export const lookToward = (pos, target, dist = 9) => {
+  const d = _vNorm(_vSub(target, pos));
+  return [pos[0] + d[0] * dist, pos[1] + d[1] * dist, pos[2] + d[2] * dist];
+};
+
+/** Geometric-progression flight between distant locations so subject screen-size grows at a constant visual rate. */
+export const flyCam = (f, f0, f1, posA, posB, lookA, lookB, opts = {}) => {
+  const s = _camEase(ramp(f, f0, f1), opts.ease ?? 'linear');
+  const mA = typeof lookA === 'function' ? lookA(f) : lookA;
+  const mB = typeof lookB === 'function' ? lookB(f) : lookB;
+  const dA = Math.max(1e-4, dist3(posA, mA));
+  const dB = Math.max(1e-4, dist3(posB, mB));
+  const d = dA * Math.pow(dB / dA, s);
+  const kPos = Math.abs(dB - dA) > 1e-6 ? (d - dA) / (dB - dA) : s;
+  const lookPow = opts.lookPow ?? 1;
+  const e = s * s * (3 - 2 * s);
+  const kLook = lookPow < 0 ? kPos : Math.pow(e, lookPow);
+  const out = {
+    pos: lerp3(posA, posB, kPos),
+    look: lerp3(mA, mB, kLook),
+    fov: lerp(opts.fovA ?? opts.fov ?? 44, opts.fovB ?? opts.fov ?? 44, s),
+    roll: lerp(opts.rollA ?? opts.roll ?? 0, opts.rollB ?? opts.roll ?? 0, s),
+  };
+  if (opts.lensKA !== undefined || opts.lensKB !== undefined || opts.lensK !== undefined) {
+    out.lensK = lerp(opts.lensKA ?? opts.lensK ?? 0, opts.lensKB ?? opts.lensK ?? 0, s);
+  }
+  return out;
+};
+
+/** Pure-3D mathematical camera smoothness check per shot (zero optical-flow noise, runs pre-render in ms).
+ *  Verifies: dead camera <= maxDeadFrames, 0 shakes (pos/aim/roll reversals), 0 sudden jumps
+ *  (allowing at most maxAccentsPerShot valid 1-frame impact zoom accents), and <= 1 speed bell peak per shot. */
+export const checkCameraCurves = (camAt, shots, opts = {}) => {
+  const maxDead = opts.maxDeadFrames ?? 13;
+  const maxFovStep = opts.maxFovStepDeg ?? 2.5;
+  const maxAimStep = opts.maxAimStepDeg ?? 8.0;
+  const maxAccents = opts.maxAccentsPerShot ?? 1;
+  const maxAccentPct = opts.maxAccentZoomPct ?? 3.5;
+  const failures = [];
+  const reports = [];
+
+  for (const shot of shots || []) {
+    const id = String(shot.id ?? shot.name ?? 'shot');
+    const start = shot.a ?? shot.start ?? 0;
+    const end = shot.b ?? shot.end ?? start;
+    const len = end - start + 1;
+    if (len < 3) continue;
+
+    const poses = new Array(len);
+    for (let i = 0; i < len; i++) {
+      const c = camAt(start + i, id) || {};
+      const pos = c.pos || [0, 0, 0];
+      const look = c.look || c.mira || [0, 0, -1];
+      poses[i] = {
+        pos,
+        dir: _vNorm(_vSub(look, pos)),
+        fov: c.fov ?? 40,
+        roll: c.roll ?? c.giro ?? 0,
+      };
+    }
+
+    // Detect clean 1-frame zoom-in accents that return to baseline on the next frame.
+    const accentIndices = [];
+    for (let k = 1; k < len - 1; k++) {
+      const fPrev = poses[k - 1].fov;
+      const fCur = poses[k].fov;
+      const fNext = poses[k + 1].fov;
+      const dIn = fCur - fPrev;
+      const dOut = fNext - fCur;
+      if (dIn < -0.35 && dOut > 0.35 && Math.abs(fNext - fPrev) <= maxFovStep) {
+        const baseFov = 0.5 * (fPrev + fNext);
+        const zoomPct = ((baseFov / Math.max(1e-4, fCur)) - 1) * 100;
+        if (zoomPct >= 0.8 && zoomPct <= maxAccentPct) accentIndices.push(k);
+      }
+    }
+    const allowedAccents = new Set(accentIndices.slice(0, maxAccents));
+    if (accentIndices.length > maxAccents) {
+      failures.push(`${id}: ${accentIndices.length} zoom accents (max ${maxAccents} per shot)`);
+    }
+
+    const speeds = [];
+    let jumps = 0;
+    let shakes = 0;
+    let deadRun = 0;
+    let longestDead = 0;
+    let prevDp = null;
+    let prevPosStep = 0;
+    let prevDDir = null;
+    let prevAimDeg = 0;
+    let prevDRoll = 0;
+
+    for (let i = 1; i < len; i++) {
+      const f = start + i;
+      const prev = poses[i - 1];
+      const cur = poses[i];
+      const dp = _vSub(cur.pos, prev.pos);
+      const posStep = _vLen(dp);
+      const aimDeg = Math.acos(clamp(_vDot(prev.dir, cur.dir), -1, 1)) * (180 / Math.PI);
+      const dDir = _vSub(cur.dir, prev.dir);
+      const fovStep = Math.abs(cur.fov - prev.fov);
+      const dRoll = cur.roll - prev.roll;
+      const speed = posStep * 100 + aimDeg * 12 + fovStep * 10;
+
+      speeds.push(speed);
+      if (speed < 0.05) {
+        deadRun++;
+        if (deadRun > longestDead) longestDead = deadRun;
+      } else {
+        deadRun = 0;
+      }
+
+      const isAccentEdge = allowedAccents.has(i) || allowedAccents.has(i - 1);
+      if (!shot.allowWhip) {
+        if ((!isAccentEdge && fovStep > maxFovStep) || aimDeg > maxAimStep) {
+          jumps++;
+          failures.push(`${id} f${f}: sudden camera jump (aim=${aimDeg.toFixed(2)} deg, fov=${fovStep.toFixed(2)} deg)`);
+        }
+        if (i >= 2) {
+          const posShake = prevPosStep > 0.015 && posStep > 0.015 && _vDot(_vNorm(prevDp), _vNorm(dp)) < -0.25;
+          const aimShake = prevAimDeg > 0.45 && aimDeg > 0.45 && _vDot(_vNorm(prevDDir), _vNorm(dDir)) < -0.25;
+          const rollShake = Math.abs(prevDRoll) > 0.5 && Math.abs(dRoll) > 0.5 && (prevDRoll * dRoll) < 0;
+          if (posShake || aimShake || rollShake) {
+            shakes++;
+            const kind = [posShake && 'pos', aimShake && 'aim', rollShake && 'roll'].filter(Boolean).join('+');
+            failures.push(`${id} f${f}: 3D camera direction reversal (${kind} shake)`);
+          }
+        }
+      }
+
+      prevDp = dp;
+      prevPosStep = posStep;
+      prevDDir = dDir;
+      prevAimDeg = aimDeg;
+      prevDRoll = dRoll;
+    }
+
+    // Smooth over exempted 1-frame zoom accents so they do not register as a second speed peak.
+    const sp = speeds.slice();
+    for (const k of allowedAccents) {
+      const a = Math.max(0, k - 2);
+      const b = Math.min(sp.length - 1, k + 1);
+      const fill = 0.5 * (sp[a] + sp[b]);
+      if (k - 1 >= 0 && k - 1 < sp.length) sp[k - 1] = fill;
+      if (k >= 0 && k < sp.length) sp[k] = fill;
+    }
+
+    const sm = sp.map((_, i) => {
+      const a = Math.max(0, i - 2);
+      const b = Math.min(sp.length - 1, i + 2);
+      let s = 0;
+      for (let k = a; k <= b; k++) s += sp[k];
+      return s / (b - a + 1);
+    });
+    const top = sm.length ? Math.max(...sm) : 0;
+    const rawPeaks = [];
+    for (let i = 1; i < sm.length - 1; i++) {
+      if (sm[i] >= sm[i - 1] && sm[i] > sm[i + 1] && sm[i] > 0.6 * top) rawPeaks.push(i);
+    }
+    let peaks = rawPeaks.length > 0 ? 1 : 0;
+    for (let p = 1; p < rawPeaks.length; p++) {
+      const i0 = rawPeaks[p - 1];
+      const i1 = rawPeaks[p];
+      let valley = Infinity;
+      for (let k = i0; k <= i1; k++) valley = Math.min(valley, sm[k]);
+      if (valley < 0.85 * Math.min(sm[i0], sm[i1])) peaks++;
+    }
+
+    if (longestDead > maxDead) failures.push(`${id}: dead camera for ${longestDead} f (max ${maxDead})`);
+    if (!shot.allowWhip && peaks > 1) failures.push(`${id}: ${peaks} speed peaks (keep each shot to one smooth bell)`);
+
+    reports.push({
+      id,
+      frames: len,
+      longestDead,
+      shakes,
+      jumps,
+      accents: accentIndices.length,
+      peaks,
+      ok: longestDead <= maxDead && shakes === 0 && jumps === 0 && accentIndices.length <= maxAccents && (shot.allowWhip || peaks <= 1),
+    });
+  }
+
+  return { ok: failures.length === 0, reports, failures };
 };

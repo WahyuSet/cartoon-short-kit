@@ -11,6 +11,9 @@ cp "$KIT"/example/soldier/story.js "$P/web/story.js"
 cp "$KIT"/example/soldier/audio.py "$P/audio.py"
 cp "$KIT"/tools/*.mjs "$KIT"/tools/*.py "$KIT"/tools/*.html "$KIT"/tools/finish.sh "$KIT"/tools/finish.ps1 "$P/" 2>/dev/null || true
 printf '%s' "$KIT" > "$P/.kitroot"
+if [ -f "$KIT/templates/NOTES.md" ] && [ ! -f "$P/work/NOTES.md" ]; then
+  cp "$KIT/templates/NOTES.md" "$P/work/NOTES.md"
+fi
 
 if [ ! -f "$P/meta.json" ]; then
 cat > "$P/meta.json" <<EOF

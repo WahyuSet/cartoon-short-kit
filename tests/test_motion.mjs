@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  deg, clamp, lerp, lerp3, ramp, dist3, q, M, spline, camFromKeys, lerpCam, camTrack, lerpDof, idle, blinkAt, walk, walkCycle,
+  deg, clamp, lerp, lerp3, ramp, dist3, q, M, spline,
+  gaussianBell, sampleBell, zoomAccent, camFromKeys, lerpCam, camTrack, lerpDof,
+  handheldDrift, lookToward, flyCam, checkCameraCurves,
+  idle, blinkAt, walk, walkCycle,
   idle3D, idleRicks, reactPop, lungeAnim, laughAnim, talkAnim, lookDart, beatSwitch,
 } from '../kit/engine/motion.js';
 
@@ -167,4 +170,140 @@ test('cinematic camera speed-ramp easings, lookPath, fovKick, bank, camTrack, an
   assert.equal(wc.stepLen, 0.56);
   const ir = idleRicks(15, 2);
   assert.ok(Math.abs(ir.bob) <= 0.004 && Math.abs(ir.bodyTilt) <= 0.01);
+});
+
+test('gaussianBell, sampleBell, zoomAccent, camFromKeys accents, and lerpCam lensK preservation', () => {
+  const bell = gaussianBell(60, 0.25, 0.22, 0.10);
+  assert.equal(bell.length, 61);
+  assert.equal(bell[0], 0);
+  assert.ok(Math.abs(bell[60] - 1) < 1e-9);
+  for (let i = 1; i < bell.length; i++) assert.ok(bell[i] > bell[i - 1], 'bell must be strictly monotonic');
+  // Peak speed occurs near center=0.25 (frame ~15) rather than 0.5
+  const spd15 = bell[16] - bell[15];
+  const spd45 = bell[46] - bell[45];
+  assert.ok(spd15 > spd45 * 2, `expected speed peak near f15 (${spd15}) >> f45 (${spd45})`);
+  // Edge velocity stays non-zero when floor > 0
+  assert.ok((bell[1] - bell[0]) > 0.001);
+  assert.equal(sampleBell(bell, 0), 0);
+  assert.equal(sampleBell(bell, 60), 1);
+  assert.ok(Math.abs(sampleBell(bell, 10.5) - 0.5 * (bell[10] + bell[11])) < 1e-12);
+  assert.equal(gaussianBell(0).length, 2);
+
+  // 1-frame zoomAccent narrows FOV strictly at hitF and returns on adjacent frames
+  assert.ok(Math.abs(zoomAccent(50, 20, 20, 2.2) - 50 / 1.022) < 1e-9);
+  assert.equal(zoomAccent(50, 19, 20, 2.2), 50);
+  assert.equal(zoomAccent(50, 21, 20, 2.2), 50);
+
+  const keys = [
+    { f: 0, pos: [0, 2, 6], look: [0, 1.5, 0], fov: 50 },
+    { f: 40, pos: [0, 2, 4], look: [0, 1.5, 0], fov: 46 },
+  ];
+  const cPre = camFromKeys(keys, 19, { creep: 0, accents: [{ f: 20, pct: 2.2 }] });
+  const cHit = camFromKeys(keys, 20, { creep: 0, accents: [{ f: 20, pct: 2.2 }] });
+  const cPost = camFromKeys(keys, 21, { creep: 0, accents: [{ f: 20, pct: 2.2 }] });
+  const cBase = camFromKeys(keys, 20, { creep: 0 });
+  assert.ok(Math.abs(cHit.fov - cBase.fov / 1.022) < 1e-9);
+  assert.ok(cPre.fov > cHit.fov + 0.8 && cPost.fov > cHit.fov + 0.8);
+
+  // lerpCam preserves lensK when present and omits it when absent
+  const noLens = lerpCam({ pos: [0, 0, 0], look: [0, 0, -1], fov: 40 }, { pos: [2, 0, 0], look: [0, 0, -1], fov: 50 }, 0.5);
+  assert.equal('lensK' in noLens, false);
+  const withLens = lerpCam({ pos: [0, 0, 0], look: [0, 0, -1], fov: 40, lensK: 0.1 }, { pos: [2, 0, 0], look: [0, 0, -1], fov: 50, lensK: 0.3 }, 0.5);
+  assert.ok(Math.abs(withLens.lensK - 0.2) < 1e-9);
+});
+
+test('handheldDrift loop taper, lookToward fixed ray, and flyCam geometric distance progression', () => {
+  const base = { pos: [1, 2, 3], look: [0, 1, 0], fov: 48, roll: 0 };
+  const d0 = handheldDrift(base, 0, { amp: 0.02, loopTotal: 120, taperFrames: 24 });
+  const dMid = handheldDrift(base, 60, { amp: 0.02, loopTotal: 120, taperFrames: 24 });
+  const dEnd = handheldDrift(base, 120, { amp: 0.02, loopTotal: 120, taperFrames: 24 });
+  assert.deepEqual(d0.pos, base.pos, 'looping handheldDrift must taper to exact 0 at frame 0');
+  assert.deepEqual(dEnd.pos, base.pos, 'looping handheldDrift must taper to exact 0 at loopTotal');
+  assert.ok(dist3(dMid.pos, base.pos) > 0.002 && dist3(dMid.pos, base.pos) < 0.05);
+
+  const lt = lookToward([2, 1, 5], [102, 1, 5], 9);
+  assert.ok(Math.abs(dist3([2, 1, 5], lt) - 9) < 1e-9);
+  assert.ok(Math.abs(lt[0] - 11) < 1e-9);
+
+  // flyCam shrinks distance geometrically: ratio d(t+dt)/d(t) stays constant from 100 m -> 4 m
+  const target = [0, 0, 0];
+  const fA = flyCam(0, 0, 40, [0, 0, 100], [0, 0, 4], target, target, { fovA: 30, fovB: 60 });
+  const fM = flyCam(20, 0, 40, [0, 0, 100], [0, 0, 4], target, target, { fovA: 30, fovB: 60 });
+  const fB = flyCam(40, 0, 40, [0, 0, 100], [0, 0, 4], target, target, { fovA: 30, fovB: 60 });
+  assert.ok(Math.abs(fA.pos[2] - 100) < 1e-6);
+  assert.ok(Math.abs(fM.pos[2] - 20) < 1e-5, `geometric midpoint between 100 and 4 must be sqrt(400)=20, got ${fM.pos[2]}`);
+  assert.ok(Math.abs(fB.pos[2] - 4) < 1e-6);
+  assert.equal(fM.fov, 45);
+});
+
+test('checkCameraCurves validates single-bell moves, 1-frame accents, shakes (pos + kicks), dead cams, double bells, and allowWhip', () => {
+  const bell = gaussianBell(60, 0.5, 0.22, 0.08);
+  const cleanCam = (f) => lerpCam(
+    { pos: [3, 2, 7], look: [0, 1.2, 0], fov: 52, roll: 0 },
+    { pos: [1, 1.5, 4], look: [0, 1.2, 0], fov: 48, roll: 0 },
+    sampleBell(bell, f),
+  );
+  const resClean = checkCameraCurves(cleanCam, [{ id: 'clean', a: 0, b: 60 }]);
+  assert.equal(resClean.ok, true, `clean bell should pass: ${resClean.failures.join('; ')}`);
+  assert.equal(resClean.reports[0].peaks, 1);
+
+  // Single 1-frame zoom accent (+2.2%) passes without creating a second bell peak
+  const accentCam = (f) => {
+    const c = cleanCam(f);
+    return { ...c, fov: zoomAccent(c.fov, f, 25, 2.2) };
+  };
+  const resAccent = checkCameraCurves(accentCam, [{ id: 'accent', a: 0, b: 60 }]);
+  assert.equal(resAccent.ok, true, `1-frame zoom accent should pass: ${resAccent.failures.join('; ')}`);
+  assert.equal(resAccent.reports[0].accents, 1);
+  assert.equal(resAccent.reports[0].peaks, 1);
+
+  // Two zoom accents in the same shot must fail
+  const twoAccentCam = (f) => {
+    const c = cleanCam(f);
+    return { ...c, fov: zoomAccent(zoomAccent(c.fov, f, 15, 2.2), f, 45, 2.2) };
+  };
+  assert.equal(checkCameraCurves(twoAccentCam, [{ id: 'twoAcc', a: 0, b: 60 }]).ok, false);
+
+  // Dead frozen camera fails
+  const deadCam = () => ({ pos: [0, 1.5, 5], look: [0, 1.2, 0], fov: 50, roll: 0 });
+  const resDead = checkCameraCurves(deadCam, [{ id: 'dead', a: 0, b: 30 }]);
+  assert.equal(resDead.ok, false);
+  assert.ok(resDead.reports[0].longestDead > 13);
+
+  // 3D position shake fails
+  const posShakeCam = (f) => ({ pos: [f % 2 ? 0.2 : -0.2, 1.5, 5 - f * 0.01], look: [0, 1.2, 0], fov: 50, roll: 0 });
+  assert.equal(checkCameraCurves(posShakeCam, [{ id: 'posShake', a: 0, b: 20 }]).ok, false);
+
+  // Legacy camFromKeys kicks (look + roll flip-shake) must also be caught as shake
+  const kickKeys = [
+    { f: 0, pos: [0, 1.6, 5], look: [0, 1.3, 0], fov: 46 },
+    { f: 30, pos: [0, 1.6, 4.2], look: [0, 1.3, 0], fov: 44 },
+  ];
+  const kickCam = (f) => camFromKeys(kickKeys, f, { kicks: [{ f: 12, a: 0.06, dur: 7 }] });
+  const resKick = checkCameraCurves(kickCam, [{ id: 'kick', a: 0, b: 30 }]);
+  assert.equal(resKick.ok, false);
+  assert.ok(resKick.reports[0].shakes > 0, 'kicks look/roll shake must be flagged');
+
+  // Stop-go double bell fails with peaks > 1
+  const bHalf = gaussianBell(24, 0.5, 0.2, 0.05);
+  const doubleBellCam = (f) => {
+    const u = f / 60;
+    const mv = u < 0.4
+      ? sampleBell(bHalf, f) * 0.5
+      : u < 0.6
+        ? 0.5 + (u - 0.4) * 0.05
+        : 0.51 + sampleBell(bHalf, f - 36) * 0.49;
+    return { pos: lerp3([4, 2, 8], [1, 1.5, 4], mv), look: [0, 1.2, 0], fov: 52, roll: 0 };
+  };
+  const resDouble = checkCameraCurves(doubleBellCam, [{ id: 'double', a: 0, b: 60 }]);
+  assert.equal(resDouble.ok, false);
+  assert.ok(resDouble.reports[0].peaks >= 2);
+
+  // Deliberate whip-pan shot passes when tagged allowWhip: true
+  const whipShot = (f) => camFromKeys([
+    { f: 0, pos: [0, 1.5, 5], look: [-6, 1.5, 0], fov: 44 },
+    { f: 14, pos: [0, 1.5, 5], look: [6, 1.5, 0], fov: 44, ease: 'whip', fovKick: 10 },
+  ], f, { creep: 0 });
+  assert.equal(checkCameraCurves(whipShot, [{ id: 'whip', a: 0, b: 14 }]).ok, false);
+  assert.equal(checkCameraCurves(whipShot, [{ id: 'whip', a: 0, b: 14, allowWhip: true }]).ok, true);
 });

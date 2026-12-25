@@ -90,7 +90,33 @@ export const GRADES_RICKS = {
   },
 };
 
-const gradeBankFor = (lightStyle) => (lightStyle === 'ricks' ? GRADES_RICKS : lightStyle === 'classic' ? GRADES : GRADES_BRIGHT);
+export const GRADES_PAINTERLY = {
+  day: {
+    ky: [0, 0.095, 0.26, 0.54, 0.80, 0.93, 1],
+    sat: [1.05, 1.12, 1.04],
+    tintS: [0.008, 0.002], tintM: [0, 0], tintH: [0.003, 0],
+    vig: [0.09, 0.50],
+  },
+  golden: {
+    ky: [0, 0.09, 0.25, 0.53, 0.79, 0.925, 1],
+    sat: [1.04, 1.14, 1.10],
+    tintS: [0.014, 0.002], tintM: [0, 0], tintH: [-0.008, 0.004],
+    vig: [0.13, 0.46],
+  },
+  night: {
+    ky: [0, 0.08, 0.225, 0.49, 0.77, 0.915, 1],
+    sat: [0.98, 1.06, 1.04],
+    tintS: [0.016, -0.003], tintM: [0.005, 0], tintH: [0.003, 0],
+    vig: [0.18, 0.44],
+  },
+};
+
+const gradeBankFor = (lightStyle) => (
+  lightStyle === 'painterly' ? GRADES_PAINTERLY
+    : lightStyle === 'ricks' ? GRADES_RICKS
+      : lightStyle === 'classic' ? GRADES
+        : GRADES_BRIGHT
+);
 
 /** Linearly interpolate two 7-knot grade presets for smooth within-shot mood shifts. */
 export function lerpGradePreset(from, to, t, lightStyle = 'bright') {
@@ -269,6 +295,9 @@ uniform vec2 gradeVig;
 uniform float gradeAmount;
 uniform float uSatMul;
 uniform float uFlash;
+uniform float uLensK;
+uniform vec2 uRes;
+uniform vec4 uShockwave;    // [cx, cy, radius, strength]
 varying vec2 vUv;
 
 vec3 toneNeutral(vec3 c) {
@@ -324,7 +353,36 @@ float gradeCurve(float v) {
 }
 
 void main() {
-  vec3 hdr = texture2D(tSrc, vUv).rgb + texture2D(tBloom, vUv).rgb * uBloomI;
+  vec2 uv = vUv;
+  float aspect = uRes.x / max(uRes.y, 1.0);
+  if (abs(uLensK) > 0.001) {
+    vec2 cc = vUv - 0.5;
+    cc.x *= aspect;
+    float r2 = dot(cc, cc);
+    vec2 dd = cc * (1.0 + uLensK * r2) / (1.0 + uLensK * 0.32);
+    dd.x /= aspect;
+    uv = clamp(dd + 0.5, vec2(0.001), vec2(0.999));
+  }
+  vec3 hdr;
+  if (uShockwave.w > 0.001) {
+    vec2 q = vUv - uShockwave.xy;
+    q.x *= aspect;
+    float rr = length(q);
+    float band = exp(-pow((rr - uShockwave.z) / 0.045, 2.0));
+    vec2 dir = q / max(rr, 1e-4);
+    dir.x /= aspect;
+    vec2 off = dir * uShockwave.w * band;
+    vec2 uvR = clamp(uv - off * 1.5, vec2(0.001), vec2(0.999));
+    vec2 uvG = clamp(uv - off,       vec2(0.001), vec2(0.999));
+    vec2 uvB = clamp(uv - off * 0.7, vec2(0.001), vec2(0.999));
+    hdr = vec3(
+      texture2D(tSrc, uvR).r + texture2D(tBloom, uvR).r * uBloomI,
+      texture2D(tSrc, uvG).g + texture2D(tBloom, uvG).g * uBloomI,
+      texture2D(tSrc, uvB).b + texture2D(tBloom, uvB).b * uBloomI
+    );
+  } else {
+    hdr = texture2D(tSrc, uv).rgb + texture2D(tBloom, uv).rgb * uBloomI;
+  }
   vec3 mapped = uToneMode == 1 ? toneACES(hdr) : toneNeutral(hdr);
   vec3 src = gradeEncode(mapped);
   vec3 c = vec3(gradeCurve(src.r), gradeCurve(src.g), gradeCurve(src.b));
@@ -629,6 +687,9 @@ export class PostPipeline {
       gradeAmount: { value: mode === 'D' ? 0.85 : mode === 'B' ? 0.0 : 1.0 },
       uSatMul: { value: 1.0 },
       uFlash: { value: 0 },
+      uLensK: { value: 0 },
+      uRes: { value: new THREE.Vector2(width, height) },
+      uShockwave: { value: new THREE.Vector4(0.5, 0.5, 0, 0) },
     });
 
     this.xfadeMat = fs(XFADE_FRAG, { tA: { value: null }, tB: { value: null }, alpha: { value: 0 } });
@@ -733,6 +794,7 @@ export class PostPipeline {
       m.uniforms.res.value.set(w, h);
       m.uniforms.texel.value.set(1 / w, 1 / h);
     }
+    this.finalMat.uniforms.uRes.value.set(w, h);
     // Lock bloom level-0 height to 960 (540x960 @ 9:16) so glow radius is identical at 0.5x, 1x, and 2K.
     let bw = Math.max(1, Math.round((960 * w) / Math.max(1, h)));
     let bh = 960;
@@ -819,6 +881,8 @@ export class PostPipeline {
     aoStrength,
     aoRadius = 0.72,
     aoTint = [0.24, 0.22, 0.34],
+    lensK = 0,
+    shockwave = null,
     debug = 0,
     outputTarget = null,
   } = {}) {
@@ -931,6 +995,19 @@ export class PostPipeline {
     fu.gradeAmount.value = gradeAmount ?? (this.mode === 'D' ? 0.85 : this.mode === 'B' ? 0.0 : 1.0);
     fu.uSatMul.value = Math.max(0, satMul ?? 1.0);
     fu.uFlash.value = flash || 0;
+    fu.uLensK.value = Number(lensK) || 0;
+    if (Array.isArray(shockwave) && shockwave.length >= 4) {
+      fu.uShockwave.value.set(shockwave[0], shockwave[1], shockwave[2], shockwave[3]);
+    } else if (shockwave && typeof shockwave === 'object' && (shockwave.strength || shockwave.w)) {
+      fu.uShockwave.value.set(
+        shockwave.cx ?? shockwave.x ?? 0.5,
+        shockwave.cy ?? shockwave.y ?? 0.5,
+        shockwave.r ?? shockwave.radius ?? 0,
+        shockwave.strength ?? shockwave.w ?? 0,
+      );
+    } else {
+      fu.uShockwave.value.set(0.5, 0.5, 0, 0);
+    }
     this.quad.material = this.finalMat;
     renderer.setRenderTarget(outputTarget);
     renderer.render(this.fsScene, this.fsCam);

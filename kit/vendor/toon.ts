@@ -201,6 +201,24 @@ const taper = (p: Pen, a: P2, b: P2, wa: number, wb: number, col = INK) => {
   p.dot(a[0], a[1], wa / 2, col); p.dot(b[0], b[1], wb / 2, col);
 };
 
+/** calligraphic tapered brush lens stroke (thick in center, fine pointed tips) */
+const lente = (p: Pen, a: P2, ctrl: P2, b: P2, w: number, fill = INK) => {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l, ny = dx / l;
+  const [ax, ay] = p.P(a[0], a[1]), [bx, by] = p.P(b[0], b[1]);
+  const [c1x, c1y] = p.P(ctrl[0] + nx * w, ctrl[1] + ny * w);
+  const [c2x, c2y] = p.P(ctrl[0] - nx * w, ctrl[1] - ny * w);
+  const [cx, cy] = p.P(ctrl[0], ctrl[1]);
+  const g = p.g;
+  g.save();
+  g.fillStyle = fill; g.strokeStyle = fill; g.lineCap = "round"; g.lineJoin = "round";
+  g.beginPath();
+  g.moveTo(ax, ay); g.quadraticCurveTo(c1x, c1y, bx, by); g.quadraticCurveTo(c2x, c2y, ax, ay);
+  g.closePath(); g.fill();
+  g.lineWidth = Math.max(0.5, w * 0.45);
+  g.beginPath(); g.moveTo(ax, ay); g.quadraticCurveTo(cx, cy, bx, by); g.stroke();
+  g.restore();
+};
+
 // ---------------- contours ----------------
 export type Blob = { a: number; b: number; nTop: number; nBot: number; egg: number; asym: number; rot: number; noise: number; seed: number };
 
@@ -239,8 +257,9 @@ export type Expr = "neutral" | "stern" | "grin" | "laugh" | "whistle" | "nervous
   | "pained" | "smile" | "smile_closed" | "lick"
   | "smirk" | "wink" | "greedy" | "shame" | "squint" | "stubborn" | "snore"
   | "smug" | "suspicious" | "panic" | "awkward" | "furious" | "determined" | "cringe" | "excited" | "sad" | "scheming";
-type EyeK = "dot" | "small" | "lid" | "slit" | "happy" | "dash" | "squeeze" | "shock" | "shockHalf" | "spiral"
-  | "wide" | "pinpoint" | "smugLid" | "cringeLid" | "angryLid" | "starry";
+export type EyeK = "dot" | "small" | "lid" | "slit" | "happy" | "dash" | "squeeze" | "shock" | "shockHalf" | "spiral"
+  | "wide" | "pinpoint" | "smugLid" | "cringeLid" | "angryLid" | "starry"
+  | "blank" | "crimsonRing" | "cuteBig";
 type MouthK = "dash" | "frown" | "smirk" | "smile" | "smileWide" | "grin" | "laugh" | "o" | "O" | "wave" | "teeth" | "lick"
   | "grit" | "bigGrin" | "wavyFrown" | "shout";
 type BrowSpec = number | [number, number];
@@ -288,7 +307,7 @@ const EXPRESSIVE_OVERRIDES: Partial<Record<Expr, FaceSpec>> = {
   pained: { eye: ["squeeze", "cringeLid"], brow: [-4, 3], mouth: "grit" },
   greedy: { eye: ["starry", "starry"], brow: [-5, -4], mouth: "bigGrin" },
 };
-const resolveFaceSpec = (expr: Expr, style?: "classic" | "expressive"): FaceSpec =>
+const resolveFaceSpec = (expr: Expr, style?: "classic" | "expressive" | "painterly"): FaceSpec =>
   (style === "expressive" && EXPRESSIVE_OVERRIDES[expr]) || FACE[expr] || FACE.neutral;
 
 const halfLid = (k: EyeK): EyeK => (
@@ -303,22 +322,77 @@ const lidOf = (b: boolean | number | undefined) => (b === true ? 1 : Number(b) |
 
 const eye = (
   p: Pen, kind: EyeK, x: number, ey: number, u: number, side: number, look: number, skin: string,
-  lookY = 0, pupilScale = 1,
+  lookY = 0, pupilScale = 1, brush = false, eyeGlow = 0,
 ) => {
   const lx = x + look * 3.4 * u, ly = ey + lookY * 2.8 * u, lw = 3.8 * u;
   const ps = clamp(pupilScale || 1, 0.4, 1.6);
+  if (eyeGlow > 0.01) {
+    const g = p.g, [gx, gy] = p.P(x, ey), r = (18 + 12 * clamp(eyeGlow, 0, 1)) * u;
+    const gr = g.createRadialGradient(gx, gy, 1.5 * u, gx, gy, r);
+    gr.addColorStop(0, `rgba(255,40,50,${(0.62 * clamp(eyeGlow, 0, 1)).toFixed(3)})`);
+    gr.addColorStop(0.45, `rgba(225,16,40,${(0.30 * clamp(eyeGlow, 0, 1)).toFixed(3)})`);
+    gr.addColorStop(1, "rgba(200,0,30,0)");
+    g.save(); g.fillStyle = gr; g.beginPath(); g.arc(gx, gy, r, 0, Math.PI * 2); g.fill(); g.restore();
+  }
   switch (kind) {
     case "dot": p.ell(lx, ly, 3.8 * u * ps, 5.5 * u * ps, INK, 0); break;
     case "small": p.ell(lx, ly, 3 * u * ps, 4.4 * u * ps, INK, 0); break;
-    case "lid": p.ell(lx, ey - u, 7 * u, 6 * u, INK, 0, 0, 180); p.stroke([[x - 9 * u, ey - u], [x + 9 * u, ey - u]], lw); break;
-    case "slit": p.ell(lx, ey, 7 * u, 2.6 * u, INK, 0, 0, 180); p.stroke([[x - 9 * u, ey], [x + 9 * u, ey]], lw); break;
-    case "happy": p.arc(x, ey + 3 * u, 8.5 * u, 6.2 * u, 200, 340, lw); break;
-    case "dash": p.stroke([[x - 8.5 * u, ey], [x + 8.5 * u, ey]], lw); break;
+    case "lid":
+      p.ell(lx, ey - u, 7 * u, 6 * u, INK, 0, 0, 180);
+      if (brush) lente(p, [x - 9.4 * u, ey - u], [x, ey - 1.6 * u], [x + 9.4 * u, ey - u], 2.5 * u);
+      else p.stroke([[x - 9 * u, ey - u], [x + 9 * u, ey - u]], lw);
+      break;
+    case "slit":
+      p.ell(lx, ey, 7 * u, 2.6 * u, INK, 0, 0, 180);
+      if (brush) lente(p, [x - 9.4 * u, ey], [x, ey - 0.5 * u], [x + 9.4 * u, ey], 2.3 * u);
+      else p.stroke([[x - 9 * u, ey], [x + 9 * u, ey]], lw);
+      break;
+    case "happy":
+      if (brush) lente(p, [x - 8.8 * u, ey + 2.6 * u], [x, ey - 6.8 * u], [x + 8.8 * u, ey + 2.6 * u], 2.5 * u);
+      else p.arc(x, ey + 3 * u, 8.5 * u, 6.2 * u, 200, 340, lw);
+      break;
+    case "dash":
+      if (brush) lente(p, [x - 9.2 * u, ey], [x, ey - 0.5 * u], [x + 9.2 * u, ey], 2.4 * u);
+      else p.stroke([[x - 8.5 * u, ey], [x + 8.5 * u, ey]], lw);
+      break;
     case "squeeze": p.stroke([[x + 6.5 * u * side, ey - 5.2 * u], [x - 6.5 * u * side, ey], [x + 6.5 * u * side, ey + 5.2 * u]], lw); break;
     case "shock": case "shockHalf":
       p.ell(x, ey, 11 * u, 11 * u, WHITE, 2.6 * u); p.dot(lx - side * 1.2 * u, ly + 1.0 * u, 2.8 * u * ps);
       if (kind === "shockHalf") { p.ell(x, ey, 11 * u, 11 * u, skin, 0, 180, 360); p.stroke([[x - 11 * u, ey], [x + 11 * u, ey]], 2.6 * u); }
       break;
+    case "blank":
+      p.ell(x, ey, 9.6 * u, 11.0 * u, "#fbfbf4", 2.4 * u);
+      break;
+    case "crimsonRing": {
+      const rx = 10.2 * u, ry = 8.6 * u;
+      const px = x + clamp(look, -1, 1) * 2.8 * u, py = ey + clamp(lookY, -1, 1) * 2.2 * u;
+      const ov = ellPts(x, ey, rx, ry, 0, 360, 0, 36);
+      p.poly(ov, "#fbfbf4", 2.4 * u);
+      p.clip(ov, () => {
+        const g = p.g, [cx0, cy0] = p.P(px, py);
+        g.save();
+        g.strokeStyle = "#E0101A"; g.lineWidth = 2.4 * u;
+        g.beginPath(); g.arc(cx0, cy0, 4.4 * u * ps, 0, Math.PI * 2); g.stroke();
+        g.restore();
+        p.dot(px, py, 2.0 * u * ps, INK);
+      });
+      p.poly(ov, null, 2.4 * u);
+      break;
+    }
+    case "cuteBig": {
+      const rx = 12.6 * u, ry = 13.4 * u;
+      const ix = x + clamp(look, -1, 1) * 3.4 * u, iy = ey + 1.2 * u + clamp(lookY, -1, 1) * 3.2 * u;
+      const ov = ellPts(x, ey, rx, ry, 0, 360, 0, 40);
+      p.poly(ov, "#F1FAF6", 2.2 * u);
+      p.clip(ov, () => {
+        p.dot(ix, iy, 9.8 * u, "#8FD6E4");
+        p.dot(ix + clamp(look, -1, 1) * 0.9 * u, iy, 6.2 * u * ps, INK);
+        p.dot(ix - 3.6 * u, iy - 4.2 * u, 2.6 * u, WHITE);
+        p.dot(ix + 3.6 * u, iy + 3.6 * u, 1.3 * u, WHITE);
+      });
+      p.poly(ov, null, 2.2 * u);
+      break;
+    }
     case "wide": case "pinpoint": {
       const rx = 10.2 * u, ry = 11.2 * u;
       const pr = (kind === "pinpoint" ? 2.1 : 3.4) * u * ps;
@@ -398,20 +472,62 @@ const eye = (
   }
 };
 
-/** open "D" mouth with a white teeth band (+ tongue) */
-const dmouth = (p: Pen, mx: number, y: number, rx: number, ry: number, u: number, tongue = false) => {
-  p.ell(mx, y, rx, ry, MOUTH, 0, 0, 180);
-  p.clip([[mx - rx, y], [mx + rx, y], [mx + rx, y + 3 * u], [mx - rx, y + 3 * u]], () => p.ell(mx, y, rx, ry, WHITE, 0, 0, 180));
-  if (tongue) p.ell(mx + 2 * u, y + 0.62 * ry, 0.4 * rx, 0.28 * ry, TONGUE, 0);
-  p.ell(mx, y, rx, ry, null, 3 * u, 0, 180);
+type GoldToothOpt = boolean | { side?: -1 | 1; sparkle?: number };
+
+const resolveGoldTooth = (opt?: GoldToothOpt) => {
+  if (!opt) return null;
+  if (typeof opt === "object") return { side: (opt.side ?? 1) < 0 ? -1 : 1, sparkle: clamp(opt.sparkle ?? 0, 0, 1.5) };
+  return { side: 1, sparkle: 0.75 };
 };
 
-const mouth = (p: Pen, kind: MouthK, mx: number, my: number, u: number, k = 1, mouthOpen = 0) => {
+const fillGoldTooth = (p: Pen, x0: number, y0: number, w: number, h: number, u: number) => {
+  const g = p.g;
+  const [p0x, p0y] = p.P(x0, y0), [p1x, p1y] = p.P(x0, y0 + h);
+  const gr = g.createLinearGradient(p0x, p0y, p1x, p1y);
+  gr.addColorStop(0, "#FFF0A8"); gr.addColorStop(0.38, "#F2B92E"); gr.addColorStop(1, "#A8761C");
+  p.path([[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]], true);
+  g.fillStyle = gr; g.fill();
+  p.stroke([[x0, y0], [x0, y0 + h]], 1.4 * u);
+  p.stroke([[x0 + w, y0], [x0 + w, y0 + h]], 1.4 * u);
+};
+
+const drawGoldSparkle = (p: Pen, cx: number, cy: number, u: number, sparkle: number) => {
+  if (sparkle <= 0.01) return;
+  const R = 8.2 * u * sparkle, pts: P2[] = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4, r = i % 2 ? R * 0.24 : R;
+    pts.push([cx + Math.sin(a) * r, cy - Math.cos(a) * r]);
+  }
+  p.poly(pts, "#FFFBE6", 1.1 * u);
+};
+
+/** open "D" mouth with a white teeth band (+ tongue + optional gold tooth) */
+const dmouth = (p: Pen, mx: number, y: number, rx: number, ry: number, u: number, tongue = false, goldTooth?: GoldToothOpt) => {
+  const gt = resolveGoldTooth(goldTooth);
+  p.ell(mx, y, rx, ry, MOUTH, 0, 0, 180);
+  const bandH = gt ? 3.8 * u : 3 * u;
+  p.clip([[mx - rx, y], [mx + rx, y], [mx + rx, y + bandH], [mx - rx, y + bandH]], () => {
+    p.ell(mx, y, rx, ry, WHITE, 0, 0, 180);
+    if (gt) {
+      const tw = rx * 0.36;
+      const gx0 = gt.side > 0 ? mx + rx * 0.20 : mx - rx * 0.56;
+      fillGoldTooth(p, gx0, y, tw, bandH, u);
+    }
+  });
+  if (tongue) p.ell(mx + 2 * u, y + 0.62 * ry, 0.4 * rx, 0.28 * ry, TONGUE, 0);
+  p.ell(mx, y, rx, ry, null, 3 * u, 0, 180);
+  if (gt && gt.sparkle > 0.01) {
+    const gx = gt.side > 0 ? mx + rx * 0.38 : mx - rx * 0.38;
+    drawGoldSparkle(p, gx, y + bandH * 0.48, u, gt.sparkle);
+  }
+};
+
+const mouth = (p: Pen, kind: MouthK, mx: number, my: number, u: number, k = 1, mouthOpen = 0, goldTooth?: GoldToothOpt) => {
   const mw = 4 * u;
   const open = clamp(mouthOpen || 0, 0, 1);
   if (open > 0.08 && (kind === "dash" || kind === "smile" || kind === "smirk" || kind === "smileWide")) {
     const w = (kind === "smileWide" ? 12 : 9.5) * u * k;
-    dmouth(p, mx, my - 2 * u, w, (3.6 + 8.4 * open) * u, u, open > 0.65);
+    dmouth(p, mx, my - 2 * u, w, (3.6 + 8.4 * open) * u, u, open > 0.65, goldTooth);
     return;
   }
   if (open > 0.08 && (kind === "frown" || kind === "wavyFrown")) {
@@ -419,30 +535,43 @@ const mouth = (p: Pen, kind: MouthK, mx: number, my: number, u: number, k = 1, m
     return;
   }
   const oScale = open > 0.02 ? (0.55 + 0.65 * open) : 1;
+  const gt = resolveGoldTooth(goldTooth);
   switch (kind) {
     case "dash": p.stroke([[mx - 5.5 * u * k, my], [mx + 5.5 * u * k, my - 0.8 * u]], mw); break;
     case "frown": p.arc(mx, my + 3 * u, 6.5 * u * k, 3.5 * u, 200, 340, mw); break;
     case "smirk": p.arc(mx + u, my - 3 * u, 7.5 * u * k, 4.2 * u, 10, 150, mw); break;
     case "smile": p.arc(mx, my - 3 * u, 8.5 * u * k, 4.5 * u, 20, 160, mw); break;
     case "smileWide": p.arc(mx, my - 4 * u, 11.5 * u * k, 6 * u, 15, 165, mw); break;
-    case "grin": dmouth(p, mx, my - u, 12 * u * k, 8 * u * oScale, u); break;
-    case "laugh": dmouth(p, mx, my, 16 * u * k, 11 * u * oScale, u, true); break;
+    case "grin": dmouth(p, mx, my - u, 12 * u * k, 8 * u * oScale, u, false, goldTooth); break;
+    case "laugh": dmouth(p, mx, my, 16 * u * k, 11 * u * oScale, u, true, goldTooth); break;
     case "o": p.ell(mx + 4 * u, my, 3.5 * u, 4 * u * oScale, MOUTH, 2.8 * u); break;
     case "O": p.ell(mx, my + 2 * u, 9 * u * k, 11 * u * oScale, MOUTH, 3.2 * u); break;
     case "wave": { const s: P2[] = []; for (let i = 0; i <= 12; i++) s.push([mx - 9 * u * k + i * 1.5 * u * k, my + 1.5 * u * Math.sin(i * 1.3)]); p.stroke(s, 3 * u); break; }
-    case "teeth":
-      p.poly([[mx - 12 * u * k, my - 4 * u], [mx + 12 * u * k, my - 4 * u], [mx + 11 * u * k, my + 4 * u], [mx - 11 * u * k, my + 4 * u]], WHITE, 3 * u);
-      for (const j of [-1, 0, 1]) p.stroke([[mx + j * 6 * u * k, my - 4 * u], [mx + j * 6 * u * k, my + 4 * u]], 1.5 * u);
+    case "teeth": {
+      const tp: P2[] = [[mx - 12 * u * k, my - 4 * u], [mx + 12 * u * k, my - 4 * u], [mx + 11 * u * k, my + 4 * u], [mx - 11 * u * k, my + 4 * u]];
+      p.poly(tp, WHITE, 0);
+      p.clip(tp, () => {
+        if (gt) fillGoldTooth(p, gt.side > 0 ? mx : mx - 6 * u * k, my - 4 * u, 6 * u * k, 8 * u, u);
+        for (const j of [-1, 0, 1]) p.stroke([[mx + j * 6 * u * k, my - 4 * u], [mx + j * 6 * u * k, my + 4 * u]], 1.5 * u);
+      });
+      p.poly(tp, null, 3 * u);
+      if (gt && gt.sparkle > 0.01) drawGoldSparkle(p, mx + gt.side * 3 * u * k, my, u, gt.sparkle);
       break;
+    }
     case "grit": {
       const rx = 11.8 * u * k, ry = (4.8 + open * 2.2) * u;
       const cap = rrect(mx - rx, my - ry, mx + rx, my + ry, ry * 0.92);
       p.poly(cap, WHITE, 3.0 * u);
       p.clip(cap, () => {
+        if (gt) {
+          const tw = 4.2 * u * k;
+          fillGoldTooth(p, gt.side > 0 ? mx + 0.4 * 5.2 * u * k : mx - 1.2 * 5.2 * u * k, my - ry, tw, ry * (open < 0.35 ? 1.0 : 2.0), u);
+        }
         for (const j of [-1.2, -0.4, 0.4, 1.2]) p.stroke([[mx + j * 5.2 * u * k, my - ry], [mx + j * 5.2 * u * k, my + ry]], 1.6 * u);
         if (open < 0.35) p.stroke([[mx - rx, my], [mx + rx, my]], 1.5 * u);
       });
       p.poly(cap, null, 3.0 * u);
+      if (gt && gt.sparkle > 0.01) drawGoldSparkle(p, mx + gt.side * 4.2 * u * k, my - ry * 0.35, u, gt.sparkle);
       break;
     }
     case "bigGrin": {
@@ -450,10 +579,15 @@ const mouth = (p: Pen, kind: MouthK, mx: number, my: number, u: number, k = 1, m
       const pts = ellPts(mx, my - 2 * u, rx, ry, 0, 180, 0, 28);
       p.poly(pts, WHITE, 0);
       p.clip(pts, () => {
+        if (gt) {
+          const tw = 0.7 * 5.2 * u * k;
+          fillGoldTooth(p, gt.side > 0 ? mx + 0.7 * 5.2 * u * k : mx - 1.4 * 5.2 * u * k, my - 2 * u, tw, ry * 0.46, u);
+        }
         for (const j of [-1.4, -0.7, 0, 0.7, 1.4]) p.stroke([[mx + j * 5.2 * u * k, my - 2 * u], [mx + j * 5.2 * u * k, my + ry]], 1.6 * u);
         p.stroke([[mx - rx, my - 2 * u + ry * 0.46], [mx + rx, my - 2 * u + ry * 0.46]], 1.4 * u);
       });
       p.poly(pts, null, 3.2 * u);
+      if (gt && gt.sparkle > 0.01) drawGoldSparkle(p, mx + gt.side * 5.5 * u * k, my - 2 * u + ry * 0.24, u, gt.sparkle);
       break;
     }
     case "wavyFrown": {
@@ -468,16 +602,91 @@ const mouth = (p: Pen, kind: MouthK, mx: number, my: number, u: number, k = 1, m
     }
     case "shout": {
       const rx = 14.5 * u * k, ry = (9.5 + 5.0 * open) * u;
-      dmouth(p, mx, my - 2.5 * u, rx, ry, u, true);
+      dmouth(p, mx, my - 2.5 * u, rx, ry, u, true, goldTooth);
       break;
     }
     case "lick": p.arc(mx, my - 3 * u, 8 * u * k, 4.5 * u, 20, 160, mw); p.ell(mx + 6 * u * k, my + 3 * u, 3.6 * u, 4.6 * u, TONGUE, 2.4 * u); break;
   }
 };
 
+/** 9-viseme syllable mouth set (matches motion.js visemeAt). */
+export const VISEMES = ["closed", "M", "F", "L", "A", "E", "I", "O", "U"] as const;
+export type Viseme = (typeof VISEMES)[number];
+
+/** Draw one of the 9 syllable viseme mouths; returns false for "closed" so the expression's base mouth draws. */
+export const drawVisemeMouth = (p: Pen, viseme: string, mx: number, my: number, u: number, k = 1, goldTooth?: GoldToothOpt): boolean => {
+  const v = viseme === "cerrada" ? "closed" : viseme;
+  if (!v || v === "closed") return false;
+  const gt = resolveGoldTooth(goldTooth);
+  switch (v) {
+    case "M":
+      p.stroke([[mx - 4.8 * u * k, my + 0.4 * u], [mx + 4.8 * u * k, my + 0.4 * u]], 4.4 * u);
+      return true;
+    case "F": {
+      const rx = 8.4 * u * k;
+      p.poly([[mx - rx * 0.72, my - 2.6 * u], [mx + rx * 0.72, my - 2.6 * u], [mx + rx * 0.64, my + 1.2 * u], [mx - rx * 0.64, my + 1.2 * u]], WHITE, 2.4 * u);
+      p.arc(mx, my + 2.4 * u, rx, 3.0 * u, 195, 345, 3.4 * u);
+      return true;
+    }
+    case "L": {
+      const rx = 9.0 * u * k, ry = 7.4 * u;
+      p.ell(mx, my - 1.5 * u, rx, ry, MOUTH, 0, 0, 180);
+      p.clip([[mx - rx, my - 1.5 * u], [mx + rx, my - 1.5 * u], [mx + rx, my + ry], [mx - rx, my + ry]], () => {
+        p.ell(mx, my + 1.2 * u, rx * 0.68, ry * 0.56, TONGUE, 0);
+      });
+      p.ell(mx, my - 1.5 * u, rx, ry, null, 3.0 * u, 0, 180);
+      return true;
+    }
+    case "A":
+      dmouth(p, mx, my - 2.2 * u, 11.4 * u * k, 10.6 * u, u, true, goldTooth);
+      return true;
+    case "E": {
+      const rx = 12.6 * u * k, ry = 4.6 * u;
+      const cap = rrect(mx - rx, my - ry, mx + rx, my + ry, ry * 0.85);
+      p.poly(cap, WHITE, 0);
+      p.clip(cap, () => {
+        if (gt) fillGoldTooth(p, gt.side > 0 ? mx + rx * 0.16 : mx - rx * 0.52, my - ry, rx * 0.36, ry, u);
+        p.stroke([[mx - rx * 0.7, my], [mx + rx * 0.7, my]], 1.4 * u);
+      });
+      p.poly(cap, null, 3.0 * u);
+      if (gt && gt.sparkle > 0.01) drawGoldSparkle(p, mx + gt.side * rx * 0.34, my - ry * 0.45, u, gt.sparkle);
+      return true;
+    }
+    case "I": {
+      const rx = 10.2 * u * k, ry = 3.0 * u;
+      const cap = rrect(mx - rx, my - ry, mx + rx, my + ry, ry * 0.85);
+      p.poly(cap, WHITE, 2.8 * u);
+      return true;
+    }
+    case "O":
+      p.ell(mx, my + 1.2 * u, 6.8 * u * k, 8.6 * u, MOUTH, 3.0 * u);
+      return true;
+    case "U":
+      p.ell(mx, my + 0.8 * u, 4.4 * u * k, 5.0 * u, MOUTH, 2.8 * u);
+      return true;
+    default:
+      return false;
+  }
+};
+
+type GlassesOpt = boolean | { color?: string; style?: "round" | "half"; chain?: string; offsetY?: number };
+type EyepatchOpt = -1 | 1 | { side?: -1 | 1; color?: string };
+type CigarOpt = boolean | { side?: -1 | 1; lit?: boolean; phase?: number; style?: "cigar" | "cigarette"; ember?: number; noseSmoke?: number };
+export type ScarKind = "cheekScar" | "eyeSlash" | "stitchBridge";
+export type ScarOpt = ScarKind | { type: ScarKind; side?: -1 | 1; open?: number; glow?: number };
+export type BubblegumOpt = number | { r: number; color?: string };
+export type MoustacheStyle = "classic" | "walrus" | "handlebar";
+
 type FaceExtra = {
   lookY?: number; pupilScale?: number; mouthOpen?: number;
-  browL?: BrowSpec; browR?: BrowSpec; sweat?: number; faceStyle?: "classic" | "expressive";
+  browL?: BrowSpec; browR?: BrowSpec; sweat?: number; faceStyle?: "classic" | "expressive" | "painterly";
+  viseme?: string | null; wink?: -1 | 0 | 1;
+  glasses?: GlassesOpt; eyepatch?: EyepatchOpt; tongue?: number; cigar?: CigarOpt;
+  eyeOverride?: EyeK; eyeGlow?: number; eyeGlowSide?: -1 | 1; brushStroke?: boolean;
+  scar?: ScarOpt; hideEye?: -1 | 1; stubble?: number | string; goatee?: string;
+  goldTooth?: GoldToothOpt; bubblegum?: BubblegumOpt;
+  mouthTilt?: number; mouthOffsetX?: number; mouthOffsetY?: number;
+  moustacheStyle?: MoustacheStyle; foreheadStrands?: boolean | string; hairColor?: string;
 };
 
 const drawSweatDrops = (p: Pen, cx: number, cy: number, u: number, count: number, facing: number) => {
@@ -502,27 +711,366 @@ const resolveBrow = (base: [number, number], override?: BrowSpec): [number, numb
   return [base[0] + override, base[1] + override];
 };
 
-/** face v2 (front / 3-4). u = 1 % of the head path width W. Supports sclera eyes, lookY, pupilScale, asymmetric brows, mouthOpen, sweat. */
+const drawGlasses = (p: Pen, fx: number, ey: number, ex: number, u: number, opt: GlassesOpt) => {
+  const cfg = typeof opt === "object" && opt ? opt : {};
+  const col = cfg.color ?? "#2a2428";
+  const half = cfg.style === "half";
+  const gy = ey + (cfg.offsetY ?? 0) * u;
+  const r = 11.4 * u, w = 2.8 * u;
+  for (const side of [-1, 1]) {
+    const x = fx + side * ex;
+    if (half) {
+      const pts = ellPts(x, gy + 1.5 * u, r, r * 0.72, 0, 180, 0, 20);
+      p.poly(pts, "rgba(230,245,255,0.22)", 0);
+      p.stroke(pts, w, col);
+      p.stroke([[x - r, gy + 1.5 * u], [x + r, gy + 1.5 * u]], w * 0.9, col);
+    } else {
+      const pts = ellPts(x, gy, r, r * 0.92, 0, 360, 0, 28);
+      p.poly(pts, "rgba(230,245,255,0.18)", 0);
+      p.stroke(pts, w, col);
+      p.stroke([[x - r * 0.48, gy - r * 0.35], [x - r * 0.22, gy - r * 0.56]], 1.6 * u, WHITE);
+    }
+    const tx1 = x + side * (r + 14 * u), ty1 = gy - 2.5 * u;
+    p.stroke([[x + side * r, gy - (half ? 0 : u)], [tx1, ty1]], w * 0.85, col);
+    if (cfg.chain) {
+      const bx = fx + side * 12 * u, by = gy + 44 * u;
+      const kx = fx + side * 38 * u, ky = gy + 32 * u;
+      for (let i = 0; i <= 14; i++) {
+        const t = i / 14, s = 1 - t;
+        const px = s * s * tx1 + 2 * s * t * kx + t * t * bx;
+        const py = s * s * ty1 + 2 * s * t * ky + t * t * by;
+        p.dot(px, py, 1.35 * u, INK);
+        p.dot(px, py, 0.85 * u, cfg.chain);
+      }
+    }
+  }
+  p.arc(fx, gy + (half ? 1.0 * u : -0.5 * u), ex - r + 1.2 * u, 2.2 * u, 200, 340, w * 0.9, col);
+};
+
+const drawEyepatch = (p: Pen, fx: number, ey: number, ex: number, u: number, opt: EyepatchOpt) => {
+  const side = typeof opt === "number" ? (opt < 0 ? -1 : 1) : ((opt?.side ?? 1) < 0 ? -1 : 1);
+  const col = typeof opt === "object" && opt?.color ? opt.color : "#1e1a22";
+  const x = fx + side * ex;
+  // Diagonal elastic strap across forehead and temple
+  p.stroke([[fx - side * 48 * u, ey - 26 * u], [x, ey - 1 * u], [fx + side * 52 * u, ey + 5 * u]], 3.6 * u, col);
+  const patch = ellPts(x, ey + 1.2 * u, 12.2 * u, 11.0 * u, 0, 360, side * -8, 28);
+  p.poly(patch, col, 2.4 * u);
+  p.arc(x - side * 2 * u, ey - 2 * u, 6.2 * u, 4.4 * u, 210, 320, 1.5 * u, "#4c4654");
+};
+
+const drawCigar = (p: Pen, mx: number, my: number, cy: number, u: number, opt: CigarOpt) => {
+  const cfg = typeof opt === "object" && opt ? opt : {};
+  const side = (cfg.side ?? 1) < 0 ? -1 : 1;
+  const lit = cfg.lit !== false;
+  const ph = cfg.phase ?? 0;
+  const cig = cfg.style === "cigarette";
+  const ember = lit ? clamp(cfg.ember ?? 0.45, 0, 1) : 0;
+  const nose = clamp(cfg.noseSmoke ?? 0, 0, 1);
+  const x0 = mx + side * (cig ? 5.5 : 6.5) * u, y0 = my + 1.5 * u;
+  const x1 = x0 + side * (cig ? 18.5 : 24) * u, y1 = y0 + (cig ? 3.5 : 5.5) * u;
+  const nx = -0.22 * side, ny = 0.97;
+  const r0 = (cig ? 1.5 : 2.6) * u, r1 = (cig ? 1.7 : 3.6) * u;
+  const bodyPts: P2[] = [
+    [x0 - nx * r0, y0 - ny * r0], [x1 - nx * r1, y1 - ny * r1],
+    [x1 + nx * r1, y1 + ny * r1], [x0 + nx * r0, y0 + ny * r0],
+  ];
+  if (cig) {
+    p.poly(bodyPts, "#f5f2ed", 1.8 * u);
+    const xf = x0 + (x1 - x0) * 0.30, yf = y0 + (y1 - y0) * 0.30;
+    p.poly([
+      [x0 - nx * r0, y0 - ny * r0], [xf - nx * r0, yf - ny * r0],
+      [xf + nx * r0, yf + ny * r0], [x0 + nx * r0, y0 + ny * r0],
+    ], "#e6cf9a", 1.2 * u);
+    p.stroke([[xf - nx * r0, yf - ny * r0], [xf + nx * r0, yf + ny * r0]], 0.9 * u, "#8a6838");
+  } else {
+    p.poly(bodyPts, "#7a4728", 2.2 * u);
+    // Subtle leaf spiral lines + red-gold band
+    for (const frac of [0.50, 0.68, 0.84]) {
+      const xs = x0 + (x1 - x0) * frac, ys = y0 + (y1 - y0) * frac;
+      p.stroke([[xs - nx * r0 * 0.9, ys - ny * r0 * 0.9], [xs + side * 1.4 * u + nx * r0 * 0.9, ys + ny * r0 * 0.9]], 0.9 * u, "#4a2815");
+    }
+    const xm = x0 + (x1 - x0) * 0.32, ym = y0 + (y1 - y0) * 0.32;
+    p.stroke([[xm - nx * r0 * 1.15, ym - ny * r0 * 1.15], [xm + nx * r0 * 1.15, ym + ny * r0 * 1.15]], 4.0 * u, "#b82a2e");
+    p.stroke([[xm - nx * r0 * 1.15, ym - ny * r0 * 1.15], [xm + nx * r0 * 1.15, ym + ny * r0 * 1.15]], 1.8 * u, "#f0c243");
+  }
+  p.ell(x1, y1, (cig ? 1.8 : 3.2) * u, (cig ? 2.0 : 3.6) * u, lit ? "#b4aea8" : "#5a5552", 1.5 * u);
+  if (lit) {
+    const g = p.g;
+    if (ember > 0.05) {
+      const [gx, gy] = p.P(x1 + side * 0.8 * u, y1 + 0.3 * u);
+      const gr = g.createRadialGradient(gx, gy, 0.6 * u, gx, gy, (cig ? 7.5 : 11.5) * u * (0.55 + 0.45 * ember));
+      gr.addColorStop(0, `rgba(255,155,45,${(0.75 * ember).toFixed(3)})`);
+      gr.addColorStop(1, "rgba(255,90,20,0)");
+      g.save(); g.fillStyle = gr; g.beginPath(); g.arc(gx, gy, (cig ? 7.5 : 11.5) * u, 0, Math.PI * 2); g.fill(); g.restore();
+    }
+    p.dot(x1 + side * 1.1 * u, y1 + 0.4 * u, (cig ? 1.5 : 2.3) * u, ember > 0.6 ? "#ff9838" : "#ff6424");
+    g.save();
+    g.globalAlpha = 0.60;
+    const sPts: P2[] = [];
+    for (let i = 0; i <= 10; i++) {
+      const k = i / 10;
+      sPts.push([x1 + side * (2 + k * 8) * u + Math.sin(ph + k * 5.2) * 3.8 * u * k, y1 - (4 + k * 24) * u]);
+    }
+    p.stroke(sPts, (cig ? 2.0 : 2.8) * u, "#e8edf2");
+    g.restore();
+  }
+  if (nose > 0.02) {
+    const g = p.g;
+    g.save();
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        const k = (((ph * 0.16 + i / 3) % 1) + 1) % 1;
+        const alpha = 0.52 * nose * Math.min(1, k * 5) * (1 - k * 0.82);
+        const px = mx + s * (3.5 + k * 14.5) * u;
+        const py = cy + (11.5 + k * 12.0 - k * k * 8.0) * u;
+        const rad = (2.6 + k * 6.5) * u;
+        g.globalAlpha = alpha * 0.55;
+        p.dot(px, py, rad * 1.2, "#7e7794");
+        g.globalAlpha = alpha;
+        p.dot(px, py, rad, "#f4f0ea");
+      }
+    }
+    g.restore();
+  }
+};
+
+const drawHandlebar = (p: Pen, cx: number, y: number, u: number, scale = 1, col = "#1d1714", ow = 4) => {
+  const s = scale * u;
+  for (const side of [-1, 1]) {
+    const pts: P2[] = [
+      [cx, y], [cx + side * 14 * s, y - 5 * s], [cx + side * 29 * s, y + 6 * s],
+      [cx + side * 42 * s, y - 2 * s], [cx + side * 46 * s, y - 15 * s], [cx + side * 37 * s, y - 17 * s],
+      [cx + side * 34 * s, y - 7 * s], [cx + side * 23 * s, y - 2 * s], [cx + side * 12 * s, y - 11 * s],
+      [cx, y - 7 * s],
+    ];
+    p.poly(pts, col, ow * Math.min(1, Math.max(0.5, scale)));
+  }
+};
+
+const drawWalrusMoustache = (p: Pen, mx: number, baseY: number, u: number, col: string) => {
+  const g = p.g;
+  const botCol = mix(col, "#c8bfd8", 0.34);
+  for (const sg of [-1, 1]) {
+    const pts: P2[] = [
+      [mx, baseY - 6.8 * u],
+      [mx + sg * 9.5 * u, baseY - 7.8 * u],
+      [mx + sg * 18.5 * u, baseY - 4.4 * u],
+      [mx + sg * 21.8 * u, baseY + 4.0 * u],
+      [mx + sg * 18.4 * u, baseY + 0.6 * u],
+      [mx + sg * 15.0 * u, baseY + 3.4 * u],
+      [mx + sg * 11.4 * u, baseY - 0.2 * u],
+      [mx + sg * 8.0 * u, baseY + 2.4 * u],
+      [mx + sg * 4.4 * u, baseY - 0.8 * u],
+      [mx, baseY - 0.4 * u],
+    ];
+    const [g0x, g0y] = p.P(mx, baseY - 7.5 * u), [g1x, g1y] = p.P(mx, baseY + 4.0 * u);
+    const gr = g.createLinearGradient(g0x, g0y, g1x, g1y);
+    gr.addColorStop(0, col); gr.addColorStop(1, botCol);
+    p.path(pts, true);
+    g.fillStyle = gr; g.fill();
+    g.strokeStyle = INK; g.lineWidth = 2.0 * u; g.lineJoin = "round"; g.stroke();
+    for (const k of [0.28, 0.54, 0.78]) {
+      p.stroke([
+        [mx + sg * (19.5 * k) * u, baseY - (5.2 - 1.2 * k) * u],
+        [mx + sg * (19.5 * k + 1.4) * u, baseY + 0.2 * u],
+      ], 0.9 * u, "rgba(48,26,36,0.34)");
+    }
+  }
+};
+
+const drawBubblegum = (p: Pen, mx: number, my: number, u: number, opt: BubblegumOpt) => {
+  const rawR = typeof opt === "object" && opt ? opt.r : opt;
+  const col = typeof opt === "object" && opt && opt.color ? opt.color : "#F48FB1";
+  if (!(rawR > 0.01)) return;
+  const r = (rawR <= 1.5 ? rawR * 13.5 : rawR) * u;
+  const cy = my + 1.2 * u + r * 0.52;
+  p.ell(mx, cy, r, r, col, 2.0 * u);
+  p.ell(mx - r * 0.36, cy - r * 0.32, r * 0.22, r * 0.13, "rgba(255,255,255,0.78)", 0, 0, 360, -34);
+};
+
+const drawStubble = (p: Pen, mx: number, cy: number, u: number, opt: number | string) => {
+  const col = typeof opt === "string" ? opt : "#3a2a24";
+  const alpha = typeof opt === "number" ? clamp(opt, 0, 1) * 0.55 : 0.48;
+  if (alpha <= 0.01) return;
+  const g = p.g;
+  g.save(); g.globalAlpha = alpha;
+  for (let i = 0; i < 20; i++) {
+    const t = i / 19;
+    const ang = -0.35 + t * (Math.PI + 0.70);
+    const ring = i % 2 ? 0.88 : 1.0;
+    const px = mx + Math.cos(ang) * 23 * ring * u;
+    const py = cy + 16 * u + Math.sin(ang) * 19.5 * ring * u;
+    if (py < cy + 16 * u) continue;
+    p.dot(px, py, (0.85 + (i % 3) * 0.22) * u, col);
+  }
+  g.restore();
+};
+
+const drawGoatee = (p: Pen, mx: number, my: number, u: number, col: string) => {
+  const gy = my + 10.5 * u;
+  const pts: P2[] = [
+    [mx - 7.0 * u, gy - 2.0 * u], [mx, gy - 0.5 * u], [mx + 7.0 * u, gy - 2.0 * u],
+    [mx + 5.2 * u, gy + 7.8 * u], [mx, gy + 11.2 * u], [mx - 5.2 * u, gy + 7.8 * u],
+  ];
+  p.poly(pts, col, 2.0 * u);
+  const strCol = mix(col, INK, 0.45);
+  for (const s of [-2.4, 0, 2.4]) p.stroke([[mx + s * u, gy + 0.6 * u], [mx + s * 0.6 * u, gy + 8.5 * u]], 1.0 * u, strCol);
+};
+
+const drawForeheadStrands = (p: Pen, fx: number, ey: number, u: number, col: string) => {
+  lente(p, [fx - 7 * u, ey - 48 * u], [fx - 18 * u, ey - 33 * u], [fx - 12 * u, ey - 24 * u], 3.6 * u, col);
+  lente(p, [fx + 14 * u, ey - 48 * u], [fx + 26 * u, ey - 35 * u], [fx + 21 * u, ey - 22 * u], 3.3 * u, col);
+  lente(p, [fx + 2 * u, ey - 48 * u], [fx + 5 * u, ey - 37 * u], [fx + 3 * u, ey - 28 * u], 2.6 * u, col);
+  lente(p, [fx - 38 * u, ey - 34 * u], [fx - 42 * u, ey - 14 * u], [fx - 38 * u, ey + 2 * u], 3.2 * u, col);
+};
+
+const resolveScar = (scar?: ScarOpt) => {
+  if (!scar) return null;
+  if (typeof scar === "string") return { type: scar, side: (scar === "eyeSlash" ? -1 : 1) as -1 | 1, open: 0, glow: 0 };
+  return {
+    type: scar.type,
+    side: ((scar.side ?? (scar.type === "eyeSlash" ? -1 : 1)) < 0 ? -1 : 1) as -1 | 1,
+    open: clamp(scar.open ?? 0, 0, 1),
+    glow: clamp(scar.glow ?? 0, 0, 1),
+  };
+};
+
+const drawEyeSlash = (p: Pen, x: number, ey: number, u: number, side: number, open: number, glow: number) => {
+  if (glow > 0.01) {
+    const g = p.g, [gx, gy] = p.P(x, ey), r = (18 + 12 * glow) * u;
+    const gr = g.createRadialGradient(gx, gy, 1.5 * u, gx, gy, r);
+    gr.addColorStop(0, `rgba(255,40,50,${(0.62 * glow).toFixed(3)})`);
+    gr.addColorStop(0.45, `rgba(225,16,40,${(0.30 * glow).toFixed(3)})`);
+    gr.addColorStop(1, "rgba(200,0,30,0)");
+    g.save(); g.fillStyle = gr; g.beginPath(); g.arc(gx, gy, r, 0, Math.PI * 2); g.fill(); g.restore();
+  }
+  // Vertical slash scar passing behind eye
+  lente(p, [x + side * 4.5 * u, ey - 22 * u], [x + side * 1.5 * u, ey - 1 * u], [x + side * 1.2 * u, ey + 20 * u], 1.4 * u, "#3a1a20");
+  if (open < 0.06) {
+    // Closed curved eyelid
+    lente(p, [x - 9.2 * u, ey - 1.2 * u], [x, ey + 3.6 * u], [x + 9.2 * u, ey - 0.5 * u], 2.6 * u);
+  } else {
+    // Opened crimson eye over the slash
+    p.ell(x, ey + 0.4 * u, 6.8 * u, 7.6 * u * open, "#D9141E", 0, 0, 180);
+    lente(p, [x - 9.6 * u, ey], [x, ey - 0.8 * u], [x + 9.6 * u, ey], 2.8 * u);
+  }
+};
+
+const drawCheekScar = (p: Pen, x: number, ey: number, u: number, side: number) => {
+  const sx = x + side * 4.5 * u, sy = ey + 11.2 * u;
+  p.stroke(curve([sx - 4.8 * u, sy - 0.4 * u], [sx + 0.2 * u, sy + 2.4 * u], [sx + 4.8 * u, sy - 0.8 * u], 10), 1.6 * u, "#2a1410");
+  for (const [dx, dy, ang] of [[-1.8, 0.9, 0.24], [2.0, 0.7, -0.24]]) {
+    const cx0 = sx + dx * u, cy0 = sy + dy * u, h = 2.0 * u;
+    p.stroke([[cx0 - h * Math.sin(ang), cy0 - h * Math.cos(ang)], [cx0 + h * Math.sin(ang), cy0 + h * Math.cos(ang)]], 1.3 * u, "#2a1410");
+  }
+};
+
+const drawStitchBridge = (p: Pen, fx: number, ey: number, ex: number, u: number) => {
+  const w = 38 * u, y0 = ey + 10.5 * u, ya = y0 + 2.8 * u, yb = y0 - 2.8 * u, yc = y0 + 2.2 * u;
+  const pts: P2[] = [];
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16, s = 1 - t;
+    pts.push([fx - w + 2 * w * t, s * s * ya + 2 * s * t * yb + t * t * yc]);
+  }
+  p.stroke(pts, 1.5 * u, "#3a1a20");
+  for (let i = 0; i < 12; i++) {
+    const t = (i + 0.5) / 12, s = 1 - t;
+    const px = fx - w + 2 * w * t;
+    const py = s * s * ya + 2 * s * t * yb + t * t * yc;
+    const tx = 2 * w, ty = 2 * s * (yb - ya) + 2 * t * (yc - yb), tl = Math.hypot(tx, ty) || 1;
+    const nx = -ty / tl, ny = tx / tl, h = (1.6 + 0.35 * (i % 3)) * u;
+    p.stroke([[px - nx * h, py - ny * h], [px + nx * h, py + ny * h]], 1.15 * u, "#3a1a20");
+  }
+  // Subtle forehead furrow + under-eye bags
+  const g = p.g;
+  g.save(); g.globalAlpha = 0.72;
+  for (const s of [-1, 1]) {
+    p.stroke(curve([fx + s * 2.4 * u, ey - 14.5 * u], [fx + s * 1.4 * u, ey - 11.5 * u], [fx + s * 2.6 * u, ey - 8.2 * u], 6), 1.1 * u);
+    p.stroke(curve([fx + s * (ex - 6.8 * u), ey + 6.4 * u], [fx + s * ex, ey + 8.0 * u], [fx + s * (ex + 7.0 * u), ey + 5.8 * u], 6), 1.1 * u);
+  }
+  g.restore();
+};
+
+/** face v2 (front / 3-4). u = 1 % of the head path width W. Supports sclera eyes, lookY, pupilScale, asymmetric brows, mouthOpen, sweat, visemes, scars, and comic accessories. */
 const faceFront = (p: Pen, cx: number, cy: number, W: number, expr: Expr, facing: number, look: number, lid: number, brim: boolean,
   skin: string, moustache?: string, stout = false, extra: FaceExtra = {}) => {
   const u = W / 100, F = resolveFaceSpec(expr, extra.faceStyle), fx = cx + 7 * u * facing;
-  const wideEye = F.eye[0] === "shock" || F.eye[0] === "wide" || F.eye[0] === "pinpoint" || F.eye[0] === "smugLid" || F.eye[0] === "angryLid" || F.eye[0] === "cringeLid" || F.eye[0] === "starry";
+  const brush = extra.brushStroke ?? (extra.faceStyle === "painterly");
+  const baseEye = extra.eyeOverride;
+  const effEye0 = baseEye || F.eye[0];
+  const wideEye = effEye0 === "shock" || effEye0 === "wide" || effEye0 === "pinpoint" || effEye0 === "smugLid" || effEye0 === "angryLid" || effEye0 === "cringeLid" || effEye0 === "starry"
+    || effEye0 === "blank" || effEye0 === "crimsonRing" || effEye0 === "cuteBig";
   const ex = (wideEye ? 12.6 : 13) * u, ey = cy;
   const lookY = extra.lookY ?? 0, pupilScale = extra.pupilScale ?? 1;
+  const winkSide = extra.wink === -1 || extra.wink === 1 ? extra.wink : 0;
+  const scar = resolveScar(extra.scar);
+
+  if (extra.stubble) drawStubble(p, cx + 8 * u * facing, cy, u, extra.stubble);
+
   for (const side of [-1, 1]) {
+    if (extra.hideEye === side) continue;
     const x = fx + side * ex;
-    const kind = eyeKind(F.eye[(facing ? side === facing : side > 0) ? 1 : 0], lid);
-    eye(p, kind, x, ey, u, side, look, skin, lookY, pupilScale);
+    if (scar && scar.type === "eyeSlash" && scar.side === side) {
+      drawEyeSlash(p, x, ey, u, side, scar.open, scar.glow);
+      continue;
+    }
+    const rawKind = baseEye || F.eye[(facing ? side === facing : side > 0) ? 1 : 0];
+    const kind = winkSide === side ? "dash" : eyeKind(rawKind, lid);
+    const glowForSide = (extra.eyeGlow ?? 0) > 0.01 && (!extra.eyeGlowSide || extra.eyeGlowSide === side) ? (extra.eyeGlow ?? 0) : 0;
+    eye(p, kind, x, ey, u, side, look, skin, lookY, pupilScale, brush, glowForSide);
     const sideBase = (side < 0 ? F.browL : F.browR) || F.brow;
     const [dI, dO] = resolveBrow(sideBase, side < 0 ? extra.browL : extra.browR);
     const by = ey - (brim ? 18 : 21) * u;
     if (kind === "shock" || kind === "shockHalf") p.arc(x, by - 6 * u, 9 * u, 3 * u, 200, 340, 4 * u);
+    else if (brush) lente(p, [x - side * 9.0 * u, by + dI * u], [x, by + (dI + dO) * 0.5 * u - 1.4 * u], [x + side * 9.0 * u, by + dO * u], 2.5 * u);
     else taper(p, [x - side * 8.8 * u, by + dI * u], [x + side * 8.8 * u, by + dO * u], 5.4 * u, 2.8 * u);
+    if (scar && scar.type === "cheekScar" && scar.side === side) drawCheekScar(p, x, ey, u, side);
   }
-  const mx = cx + 8 * u * facing, my = cy + 20 * u;
-  mouth(p, F.mouth, mx, my, u, 1, extra.mouthOpen ?? 0);
-  if (moustache) for (const s of [-1, 1])
-    taper(p, [mx + s * 1.5 * u, cy + 12.5 * u], [mx + s * (stout ? 19 : 15) * u, cy + (stout ? 10.5 : 15) * u], stout ? 5.5 * u : 4.5 * u, 1.6 * u, moustache);
+
+  if (scar && scar.type === "stitchBridge") drawStitchBridge(p, fx, ey, ex, u);
+  if (extra.foreheadStrands) {
+    const strandCol = typeof extra.foreheadStrands === "string" ? extra.foreheadStrands : (extra.hairColor || "#3a2d28");
+    drawForeheadStrands(p, fx, ey, u, strandCol);
+  }
+
+  const mBaseX = cx + 8 * u * facing;
+  const mx = mBaseX + (extra.mouthOffsetX ?? 0) * u;
+  const my = cy + 20 * u + (extra.mouthOffsetY ?? 0) * u;
+  const mTilt = extra.mouthTilt ?? 0;
+
+  const drawMouthBlock = () => {
+    if (!extra.viseme || !drawVisemeMouth(p, extra.viseme, mx, my, u, 1, extra.goldTooth)) {
+      mouth(p, F.mouth, mx, my, u, 1, extra.mouthOpen ?? 0, extra.goldTooth);
+    }
+    if ((extra.tongue ?? 0) > 0.05) {
+      const ts = clamp(extra.tongue!, 0, 1);
+      const tx = mx + 6.5 * u, ty = my + 2.6 * u;
+      p.ell(tx, ty, 3.8 * u * ts, 4.8 * u * ts, TONGUE, 2.2 * u, 0, 360, -18);
+      p.stroke([[tx - 0.8 * u * ts, ty - 2.0 * u * ts], [tx + 0.6 * u * ts, ty + 2.4 * u * ts]], 1.2 * u, MOUTH);
+    }
+    if (extra.bubblegum) drawBubblegum(p, mx, my, u, extra.bubblegum);
+  };
+
+  if (Math.abs(mTilt) > 1e-4) {
+    const g = p.g, [px, py] = p.P(mx, my);
+    g.save(); g.translate(px, py); g.rotate(mTilt); g.translate(-px, -py);
+    drawMouthBlock();
+    g.restore();
+  } else {
+    drawMouthBlock();
+  }
+
+  if (extra.goatee) drawGoatee(p, mBaseX, my, u, extra.goatee);
+  if (moustache) {
+    const mStyle = extra.moustacheStyle || "classic";
+    if (mStyle === "walrus") drawWalrusMoustache(p, mBaseX, cy + 16.5 * u, u, moustache);
+    else if (mStyle === "handlebar") drawHandlebar(p, mBaseX, cy + 16.0 * u, u, 0.56, moustache, 2.2 * u);
+    else for (const s of [-1, 1])
+      taper(p, [mBaseX + s * 1.5 * u, cy + 12.5 * u], [mBaseX + s * (stout ? 19 : 15) * u, cy + (stout ? 10.5 : 15) * u], stout ? 5.5 * u : 4.5 * u, 1.6 * u, moustache);
+  }
+  if (extra.eyepatch) drawEyepatch(p, fx, ey, ex, u, extra.eyepatch);
+  if (extra.glasses) drawGlasses(p, fx, ey, ex, u, extra.glasses);
+  if (extra.cigar) drawCigar(p, mx, my, cy, u, extra.cigar);
   const sweatN = extra.sweat ?? F.sweat ?? (expr === "nervous" ? 1 : 0);
   if (sweatN > 0) drawSweatDrops(p, cx, cy, u, sweatN, facing);
 };
@@ -845,27 +1393,32 @@ export type FrontOpts = {
   swirl?: number; reachLift?: number;
 };
 
-const drawHandlebar = (p: Pen, cx: number, y: number, u: number, scale = 1, col = "#1d1714", ow = 4) => {
-  const s = scale * u;
-  for (const side of [-1, 1]) {
-    const pts: P2[] = [
-      [cx, y], [cx + side * 14 * s, y - 5 * s], [cx + side * 29 * s, y + 6 * s],
-      [cx + side * 42 * s, y - 2 * s], [cx + side * 46 * s, y - 15 * s], [cx + side * 37 * s, y - 17 * s],
-      [cx + side * 34 * s, y - 7 * s], [cx + side * 23 * s, y - 2 * s], [cx + side * 12 * s, y - 11 * s],
-      [cx, y - 7 * s],
-    ];
-    p.poly(pts, col, ow * Math.min(1, Math.max(0.5, scale)));
-  }
-};
-
 export type FaceOnlyOpts = {
   expr?: Expr; facing?: number; look?: number; lookY?: number; pupilScale?: number; mouthOpen?: number;
-  browL?: BrowSpec; browR?: BrowSpec; sweat?: number; faceStyle?: "classic" | "expressive";
+  browL?: BrowSpec; browR?: BrowSpec; sweat?: number; faceStyle?: "classic" | "expressive" | "painterly";
   blink?: boolean | number; brim?: boolean;
   skin?: string; moustache?: string; brows?: string; blush?: number; fakeStache?: number; stout?: boolean;
+  viseme?: string | null; wink?: -1 | 0 | 1;
+  glasses?: GlassesOpt; eyepatch?: EyepatchOpt; tongue?: number; cigar?: CigarOpt;
+  eyeOverride?: EyeK; eyeGlow?: number; eyeGlowSide?: -1 | 1; brushStroke?: boolean;
+  scar?: ScarOpt; hideEye?: -1 | 1; stubble?: number | string; goatee?: string;
+  goldTooth?: GoldToothOpt; bubblegum?: BubblegumOpt;
+  mouthTilt?: number; mouthOffsetX?: number; mouthOffsetY?: number;
+  moustacheStyle?: MoustacheStyle; foreheadStrands?: boolean | string; hairColor?: string;
 };
 
-/** Reusable 2D face renderer (31 FACE expressions + sclera eyes + lookY + asymmetric brows + mouthOpen + sweat) for 3D bean-head textures. */
+/** Ready-to-use dramatic / comedic face presets (preserves the 31 base FACE presets untouched). */
+export const FACE_COMBOS: Record<string, FaceOnlyOpts> = {
+  terrorBlank: { expr: "shock", eyeOverride: "blank", sweat: 2, browL: [-7, -5], browR: [-7, -5] },
+  glareRed: { expr: "furious", eyeOverride: "crimsonRing", eyeGlow: 0.85, brushStroke: true },
+  puppyBeg: { expr: "sad", eyeOverride: "cuteBig", lookY: -0.25, browL: [-6, 4], browR: [-6, 4] },
+  smugGoldTooth: { expr: "grin", faceStyle: "expressive", goldTooth: { side: 1, sparkle: 0.9 }, browL: [-4, -2], browR: [2, -3] },
+  focusedTongue: { expr: "determined", tongue: 0.85, look: 0.4, browL: [4, -3], browR: [4, -3] },
+  bubblegumBored: { expr: "neutral", faceStyle: "classic", bubblegum: { r: 0.85, color: "#F48FB1" }, browL: [1, 0], browR: [1, 0] },
+  officerDuck: { expr: "stern", moustacheStyle: "walrus", mouthOffsetY: 5.5, brushStroke: true },
+};
+
+/** Reusable 2D face renderer (31 FACE expressions + 9 visemes + sclera/anime eyes + scars + comic accessories) for 3D bean-head textures. */
 export const drawFace = (p: Pen, cx: number, cy: number, W: number, opts: FaceOnlyOpts = {}) => {
   const u = W / 100, facing = opts.facing ?? 0;
   const skin = opts.skin ?? SKIN;
@@ -883,6 +1436,28 @@ export const drawFace = (p: Pen, cx: number, cy: number, W: number, opts: FaceOn
     browR: opts.browR,
     sweat: opts.sweat,
     faceStyle: opts.faceStyle,
+    viseme: opts.viseme,
+    wink: opts.wink,
+    glasses: opts.glasses,
+    eyepatch: opts.eyepatch,
+    tongue: opts.tongue,
+    cigar: opts.cigar,
+    eyeOverride: opts.eyeOverride,
+    eyeGlow: opts.eyeGlow,
+    eyeGlowSide: opts.eyeGlowSide,
+    brushStroke: opts.brushStroke,
+    scar: opts.scar,
+    hideEye: opts.hideEye,
+    stubble: opts.stubble,
+    goatee: opts.goatee,
+    goldTooth: opts.goldTooth,
+    bubblegum: opts.bubblegum,
+    mouthTilt: opts.mouthTilt,
+    mouthOffsetX: opts.mouthOffsetX,
+    mouthOffsetY: opts.mouthOffsetY,
+    moustacheStyle: opts.moustacheStyle,
+    foreheadStrands: opts.foreheadStrands,
+    hairColor: opts.hairColor,
   });
   if (opts.brows) for (const s of [-1, 1]) p.ell(cx + 7 * u * facing + s * 14 * u, cy - 20 * u, 11 * u, 5 * u, opts.brows, 2 * u);
   if ((opts.fakeStache ?? 0) > 0.02) drawHandlebar(p, cx + 6 * u * facing, cy + 17 * u, u, opts.fakeStache!, "#1b1615", 2.8 * u);

@@ -11,7 +11,10 @@ import * as GLTF from './gltf.js';
 import * as Lights from './lights.js';
 import * as Motion from './motion.js';
 import * as Actor3DMod from './actor3d.js';
-import { NOINK, noInkFallback } from './ink.js';
+import * as Particles from './particles.js';
+import * as Water from './water.js';
+import * as Cloth from './cloth.js';
+import { NOINK, noInkFallback, WORLD_INK_COLOR, entintar } from './ink.js';
 import { PostPipeline } from './post.js';
 import * as story from './story.js';
 import * as worldMod from './world.js';
@@ -42,7 +45,12 @@ const _prevVP = new THREE.Matrix4();
 camera.layers.enable(NOINK);
 
 const renderMode = (story.RENDER_MODE || 'A').toUpperCase();
-const lightStyle = story.LIGHT_STYLE === 'ricks' ? 'ricks' : story.LIGHT_STYLE === 'classic' ? 'classic' : 'bright';
+const lightStyle = story.LIGHT_STYLE === 'painterly' ? 'painterly'
+  : story.LIGHT_STYLE === 'ricks' ? 'ricks'
+    : story.LIGHT_STYLE === 'classic' ? 'classic'
+      : 'bright';
+const isPainterly = lightStyle === 'painterly';
+renderer.shadowMap.type = isPainterly ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 const post = new PostPipeline(renderer, scene, camera, {
   width: W,
   height: H,
@@ -77,7 +85,9 @@ sky.frustumCulled = false;
 sky.layers.set(NOINK);
 sky.userData.sky = true;
 sky.userData.depthSkip = true;
+sky.visible = !isPainterly;
 scene.add(sky);
+const paintedSky = isPainterly ? Lights.createPaintedSky(scene) : null;
 
 const discTex = () => P.ctex('core_sunDisc', 128, 128, (g) => {
   const gr = g.createRadialGradient(64, 64, 58, 64, 64, 64);
@@ -113,10 +123,11 @@ const hemi = new THREE.HemisphereLight('#dcecff', '#b49a78', 0.55);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight('#fff3e0', 2.9);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.bias = -0.0002;
-sun.shadow.normalBias = 0.012;
-sun.shadow.radius = 2;
+sun.shadow.mapSize.set(isPainterly ? 4096 : 2048, isPainterly ? 4096 : 2048);
+sun.shadow.bias = isPainterly ? -0.00015 : -0.0002;
+sun.shadow.normalBias = isPainterly ? 0.02 : 0.012;
+sun.shadow.radius = isPainterly ? 1.5 : 2;
+if (isPainterly) sun.shadow.blurSamples = 8;
 scene.add(sun);
 scene.add(sun.target);
 // Opposite-side subtle 3D rim kicker (no shadows) for PBR & 3D Bean-Head edge separation
@@ -205,7 +216,7 @@ const actor3dPool = new Actor3DMod.Actor3DPool(scene, { T, renderMode, lightStyl
 const pbrEnvCache = new Map();
 const getPbrEnv = (mood) => {
   let e = pbrEnvCache.get(mood);
-  if (!e) { e = PBR.makePbrEnv(renderer, mood); pbrEnvCache.set(mood, e); }
+  if (!e) { e = isPainterly ? PBR.makeCleanPbrEnv(renderer, mood) : PBR.makePbrEnv(renderer, mood); pbrEnvCache.set(mood, e); }
   return e;
 };
 
@@ -245,7 +256,7 @@ function resolveLight(S, f) {
   return { modeName, L: { ...base, ...ov }, K };
 }
 
-function applyLight(modeName, L, K, S, C) {
+function applyLight(modeName, L, K, S, C, f = 0) {
   // Two-tone & character uniforms
   Shade.TONE.uLitCol.value.set(...L.lit);
   Shade.TONE.uShadeCol.value.set(...L.shade);
@@ -274,17 +285,31 @@ function applyLight(modeName, L, K, S, C) {
 
   const sunDir = getShotSun(S, L);
   tmpFocus.set(...(C.shadowAt || C.look));
-  const dist = camera.position.distanceTo(tmpFocus);
-  let ext = L.shadowExt || THREE.MathUtils.clamp(dist * 0.9 + 5, 10, 55);
-  if (modeName === 'golden') ext = Math.max(ext, 28);
-  sun.position.copy(tmpFocus).addScaledVector(sunDir, 220);
-  sun.target.position.copy(tmpFocus);
-  const sc = sun.shadow.camera;
-  sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext;
-  sc.near = 20; sc.far = 480;
-  sc.updateProjectionMatrix();
-  sun.shadow.bias = L.bias;
-  sun.shadow.normalBias = L.normalBias * (ext / 12);
+  if (isPainterly) {
+    // Frustum-tight 4096 PCF shadow fitting with elevation floor (keeps golden shadows crisp on the floor).
+    const shDir = sunDir.clone();
+    const el0 = Math.asin(THREE.MathUtils.clamp(shDir.y, -1, 1));
+    const elMin = THREE.MathUtils.degToRad(L.minShadowEl ?? 30);
+    if (el0 < elMin) {
+      const h = Math.hypot(shDir.x, shDir.z) || 1;
+      shDir.set((shDir.x / h) * Math.cos(elMin), Math.sin(elMin), (shDir.z / h) * Math.cos(elMin)).normalize();
+    }
+    Lights.fitShadowToCamera(sun, shDir, camera, L.shadowDist ?? 26, L.shadowHeight ?? 12, 4096);
+    sun.shadow.bias = L.bias ?? -0.00015;
+    sun.shadow.normalBias = L.normalBias ?? 0.02;
+  } else {
+    const dist = camera.position.distanceTo(tmpFocus);
+    let ext = L.shadowExt || THREE.MathUtils.clamp(dist * 0.9 + 5, 10, 55);
+    if (modeName === 'golden') ext = Math.max(ext, 28);
+    sun.position.copy(tmpFocus).addScaledVector(sunDir, 220);
+    sun.target.position.copy(tmpFocus);
+    const sc = sun.shadow.camera;
+    sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext;
+    sc.near = 20; sc.far = 480;
+    sc.updateProjectionMatrix();
+    sun.shadow.bias = L.bias;
+    sun.shadow.normalBias = L.normalBias * (ext / 12);
+  }
 
   // Opposite back-3/4 rim light for crisp 3D volume sculpting
   rimLight.color.set(L.rimCol || '#d8ecff');
@@ -296,11 +321,21 @@ function applyLight(modeName, L, K, S, C) {
   );
   rimLight.target.position.copy(tmpFocus);
 
-  // Sky dome (5 elevation stops pre-inverted for PBR-Neutral tone map)
-  const su = skyMat.uniforms;
-  for (let i = 0; i < 5; i++) Shade.untone(K.sky.c[i], su[`c${i}`].value);
-  su.e.value.set(Motion.deg(K.sky.e[1]), Motion.deg(K.sky.e[2]), Motion.deg(K.sky.e[3]), Motion.deg(K.sky.e[4]));
-  sky.position.copy(camera.position);
+  // Sky dome (3-band painted sky in painterly style, or 5-stop gradient dome otherwise)
+  if (paintedSky) {
+    paintedSky.mesh.position.copy(camera.position);
+    Shade.untone(L.skyTop || L.top, paintedSky.mat.uniforms.uA.value);
+    Shade.untone(L.skyHor || L.hor, paintedSky.mat.uniforms.uH.value);
+    paintedSky.mat.uniforms.uS.value.copy(sunDir);
+    paintedSky.mat.uniforms.uK.value = L.uHalo ?? 0.65;
+    paintedSky.mat.uniforms.uGold.value = L.uGold ?? 0.0;
+    paintedSky.mat.uniforms.uNoche.value = L.uNoche ?? 0.0;
+  } else {
+    const su = skyMat.uniforms;
+    for (let i = 0; i < 5; i++) Shade.untone(K.sky.c[i], su[`c${i}`].value);
+    su.e.value.set(Motion.deg(K.sky.e[1]), Motion.deg(K.sky.e[2]), Motion.deg(K.sky.e[3]), Motion.deg(K.sky.e[4]));
+    sky.position.copy(camera.position);
+  }
 
   // Fog = untoned horizon/fog colour
   if (renderMode === 'B' && L.fog === false) {
@@ -312,8 +347,8 @@ function applyLight(modeName, L, K, S, C) {
     scene.fog.far = L.fogFar;
   }
 
-  // Golden sun disc & halo (scales smoothly with L.sunDisc brightness during lerpLight transitions)
-  const discK = L.sunDisc ? (() => { tmpDiscCol.set(L.sunDisc); return Math.max(tmpDiscCol.r, tmpDiscCol.g, tmpDiscCol.b); })() : 0;
+  // Golden sun disc & halo (paintedSky renders its own compact sun glow; standard dome uses sprites)
+  const discK = (!paintedSky && L.sunDisc) ? (() => { tmpDiscCol.set(L.sunDisc); return Math.max(tmpDiscCol.r, tmpDiscCol.g, tmpDiscCol.b); })() : 0;
   const hasDisc = discK > 0.01 && renderMode !== 'B';
   sunDisc.visible = sunHalo.visible = hasDisc;
   if (hasDisc) {
@@ -329,13 +364,23 @@ function applyLight(modeName, L, K, S, C) {
   if (renderMode === 'D') {
     const envKey = L.gradeMix && L.gradeMix.t >= 0.5 ? L.gradeMix.to : modeName;
     PBR.applyPbrScene(scene, camera, getPbrEnv(envKey));
+    if (L.envI !== undefined) scene.environmentIntensity = L.envI;
   } else if (renderMode === 'B') {
     const envMood = L.envMood || (modeName === 'night' ? 'night' : 'cave');
     PBR.applyPbrScene(scene, camera, getPbrEnv(envMood));
+    if (L.envI !== undefined) scene.environmentIntensity = L.envI;
   } else {
     scene.environment = null;
     camera.layers.enable(NOINK);
   }
+
+  // Sync colored world outline base tint & base painterly character sun/chroma (pointLights synced right before post.render)
+  if (L.worldInk) WORLD_INK_COLOR.set(L.worldInk);
+  Actor3DMod.syncPainterlyLight({
+    sunDir,
+    keyColor: L.charKey || L.sunCol,
+    ambColor: L.charAmb || L.sky,
+  });
 }
 
 // ---------- spatial anchors, colliders & post-pose hand helpers ----------
@@ -448,12 +493,41 @@ function drawCards(actors, fxs, cam, L) {
 // ---------- bootstrap world (sync or async, e.g. PBR texture pack loading) ----------
 const ctx = {
   THREE, scene, renderer, camera,
-  T, P, B, Shade, CardShade, PBR, GLTF, Lights, Motion, Actor3D: Actor3DMod,
-  NOINK, renderMode, scale, width: W, height: H,
-  sky, sun, hemi, rimLight, post,
+  T, P, B, Shade, CardShade, PBR, GLTF, Lights, Motion, Actor3D: Actor3DMod, Particles, Water, Cloth,
+  NOINK, renderMode, lightStyle, scale, width: W, height: H,
+  sky, paintedSky, sun, hemi, rimLight, post,
   add: B.add, tbox: B.tbox, strut: B.strut, twoTone: Shade.twoTone,
+  gradoPbrMat: PBR.gradoPbrMat,
+  makeCleanPbrEnv: PBR.makeCleanPbrEnv,
+  paintedWoodMat: P.paintedWoodMat,
+  paintedStoneMat: P.paintedStoneMat,
+  texHalo: P.texHalo,
+  makeContactBlob: P.makeContactBlob,
+  entintar,
+  WORLD_INK_COLOR,
+  Emisor: Particles.Emisor,
+  makeLantern3Layer: Particles.makeLantern3Layer,
+  PaintedWater: Water.PaintedWater,
+  WATER_PALETTES: Water.WATER_PALETTES,
+  cloth3D: Cloth.cloth3D,
+  sailCanvas: Cloth.sailCanvas,
+  RopeBatch: Cloth.RopeBatch,
+  ropeMat: Cloth.ropeMat,
+  catenary: Cloth.catenary,
+  ROPE_TIME: Cloth.ROPE_TIME,
+  fitShadowToCamera: Lights.fitShadowToCamera,
+  syncPainterlyLight: Actor3DMod.syncPainterlyLight,
+  fgPos: Motion.fgPos,
+  loadWords: async (url = '/work/words.json') => {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) return [];
+      const data = await r.json();
+      return Array.isArray(data) ? data : (data.words || data.subtitles || []);
+    } catch { return []; }
+  },
   loadGLB: GLTF.loadGLB, loadGLBPack: GLTF.loadGLBPack,
-  buildProp3D: (kind) => Actor3DMod.buildProp3D(kind, renderMode),
+  buildProp3D: (kind) => Actor3DMod.buildProp3D(kind, renderMode, isPainterly || renderMode === 'D' || renderMode === 'A', isPainterly),
   addAnchor: addAnchorReg,
   anchorWorld: anchorWorldReg,
   placeOn: B.placeOn,
@@ -530,7 +604,7 @@ function renderShotState(S, f, outputTarget = null) {
   const { modeName, L, K } = resolveLight(S, f);
   applyCamState(camera, C);
 
-  applyLight(modeName, L, K, S, C);
+  applyLight(modeName, L, K, S, C, f);
   const W_ = typeof story.worldAt === 'function' ? story.worldAt(f, S.id) : {};
   if (worldCtrl && typeof worldCtrl.update === 'function') {
     worldCtrl.update(f, W_, L, S, K);
@@ -542,14 +616,19 @@ function renderShotState(S, f, outputTarget = null) {
   if (worldCtrl && typeof worldCtrl.afterActors === 'function') {
     worldCtrl.afterActors(f, W_, ctx, S);
   }
+  const pts = worldCtrl && typeof worldCtrl.getPointLights === 'function'
+    ? (worldCtrl.getPointLights(modeName, f) || [])
+    : [];
+  Actor3DMod.syncPainterlyLight({ pointLights: pts });
   noInkFallback(scene);
 
   const D = typeof story.dofAt === 'function' ? story.dofAt(f, S.id) : { focus: 10, cInf: 0 };
   const debug = window.DEBUG_E ? 1 : window.DEBUG_ND ? 2 : 0;
   const aoCfg = story.SSAO_OPTIONS === false ? { strength: 0 } : (story.SSAO_OPTIONS || {});
-  const defaultAo = lightStyle === 'ricks' ? 0 : lightStyle === 'classic' ? (renderMode === 'A' ? 0.32 : 0.48) : 0.24;
+  const defaultAo = (lightStyle === 'ricks' || isPainterly) ? 0 : lightStyle === 'classic' ? (renderMode === 'A' ? 0.32 : 0.48) : 0.24;
   const aoStrength = aoCfg.strength ?? L.aoStrength ?? defaultAo;
   const motionBlur = debug === 0 ? computeMotionBlur(S, f, C) : null;
+  const shockwave = C.shockwave ?? C.onda ?? (typeof story.shockwaveAt === 'function' ? story.shockwaveAt(f, S.id) : null);
   post.render({
     lightMode: modeName,
     lightStyle,
@@ -563,6 +642,8 @@ function renderShotState(S, f, outputTarget = null) {
     aoStrength,
     aoRadius: aoCfg.radius ?? L.aoRadius ?? 0.48,
     aoTint: aoCfg.tint ?? L.aoTint ?? [0.24, 0.23, 0.34],
+    lensK: C.lensK ?? C.ojo ?? 0,
+    shockwave,
     debug,
     outputTarget,
   });
@@ -600,10 +681,27 @@ window.renderFrame = (f) => {
   return true;
 };
 
+const _auditHead = new THREE.Vector3();
+
+window.auditCameras = () => {
+  if (typeof story.camAt !== 'function' || !Array.isArray(story.SHOTS)) {
+    return { ok: true, reports: [], failures: [] };
+  }
+  return Motion.checkCameraCurves(story.camAt, story.SHOTS, story.CAMERA_AUDIT_OPTIONS || {});
+};
+
 window.auditFrame = () => {
   const reachOverflows = actor3dPool.auditReach();
   const collisions = [];
+  const framing = [];
+  const footSinks = [];
   const visible = [];
+  const auditOpts = story.AUDIT_OPTIONS || {};
+  const maxNdcX = auditOpts.maxNdcX ?? 0.84;
+  const minNdcY = auditOpts.minNdcY ?? -0.48;
+  const maxNdcY = auditOpts.maxNdcY ?? 0.88;
+  const footSinkTol = auditOpts.footSinkTol ?? 0.035;
+
   for (const [id, { rig }] of actor3dPool.actors.entries()) {
     if (!rig.root.visible) continue;
     const s = rig.root.scale.x || 1;
@@ -612,6 +710,42 @@ window.auditFrame = () => {
     visible.push({ id, x: p.x, y: p.y, z: p.z, r: m.torsoRadius, top: p.y + m.headTopY });
     const hits = B.checkClearance(p.x, p.z, m.torsoRadius, colliders, { y0: p.y, y1: p.y + m.headTopY, pad: 0.01 });
     for (const h of hits) collisions.push({ actor: id, obstacle: h.name, overlap: Number(h.overlap.toFixed(3)) });
+
+    const feet = rig.getFeetWorld();
+    const minFootY = Math.min(feet.L[1], feet.R[1]) - feet.soleOffset;
+    if (minFootY < feet.groundY - footSinkTol) {
+      footSinks.push({
+        actor: id,
+        depth: Number((feet.groundY - minFootY).toFixed(3)),
+        y: Number(minFootY.toFixed(3)),
+        groundY: Number(feet.groundY.toFixed(3)),
+      });
+    }
+
+    if (rig._checkFraming !== false) {
+      const hw = rig.getHeadWorld();
+      _auditHead.set(hw[0], hw[1], hw[2]).project(camera);
+      const inFrustum = _auditHead.z >= -1 && _auditHead.z <= 1
+        && Math.abs(_auditHead.x) <= 1.15 && _auditHead.y >= -1.15 && _auditHead.y <= 1.15;
+      if (rig._checkFraming === true || inFrustum) {
+        const reasons = [];
+        if (_auditHead.z < -1 || _auditHead.z > 1) {
+          reasons.push('behind-cam');
+        } else {
+          if (Math.abs(_auditHead.x) > maxNdcX) reasons.push('edge-x');
+          if (_auditHead.y <= minNdcY) reasons.push('subtitle-zone');
+          if (_auditHead.y >= maxNdcY) reasons.push('top-edge');
+        }
+        if (reasons.length) {
+          framing.push({
+            actor: id,
+            ndcX: Number(_auditHead.x.toFixed(2)),
+            ndcY: Number(_auditHead.y.toFixed(2)),
+            reason: reasons.join('+'),
+          });
+        }
+      }
+    }
   }
   for (let i = 0; i < visible.length; i++) {
     for (let j = i + 1; j < visible.length; j++) {
@@ -623,7 +757,7 @@ window.auditFrame = () => {
       }
     }
   }
-  return { collisions, reachOverflows };
+  return { collisions, reachOverflows, framing, footSinks };
 };
 
 window.TOTAL = story.TOTAL;

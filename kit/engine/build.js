@@ -34,7 +34,7 @@ export const tri = (a, b, c) => {
   return g;
 };
 
-/** Self-contained non-indexed geometry merger (position, normal, uv) -> 1 BufferGeometry. */
+/** Self-contained non-indexed geometry merger (position, normal, uv + shared extra float attrs) -> 1 BufferGeometry. */
 export const mergeGeos = (geos) => {
   const list = geos.filter(Boolean).map((g) => (g.index ? g.toNonIndexed() : g));
   if (list.length === 0) return new THREE.BufferGeometry();
@@ -43,6 +43,16 @@ export const mergeGeos = (geos) => {
   const pos = new Float32Array(total * 3);
   const nor = new Float32Array(total * 3);
   const uv = new Float32Array(total * 2);
+  // Preserve any extra float attributes present across all merged geometries (e.g. aS for RopeBatch, color)
+  const extraNames = Object.keys(list[0].attributes).filter(
+    (k) => k !== 'position' && k !== 'normal' && k !== 'uv'
+      && list.every((g) => g.attributes[k] && g.attributes[k].itemSize === list[0].attributes[k].itemSize),
+  );
+  const extras = extraNames.map((name) => ({
+    name,
+    itemSize: list[0].attributes[name].itemSize,
+    arr: new Float32Array(total * list[0].attributes[name].itemSize),
+  }));
   let off = 0;
   for (const g of list) {
     const p = g.attributes.position;
@@ -55,12 +65,20 @@ export const mergeGeos = (geos) => {
       nor[i3] = n ? n.getX(i) : 0; nor[i3 + 1] = n ? n.getY(i) : 1; nor[i3 + 2] = n ? n.getZ(i) : 0;
       uv[i2] = u ? u.getX(i) : 0; uv[i2 + 1] = u ? u.getY(i) : 0;
     }
+    for (const ex of extras) {
+      const src = g.attributes[ex.name];
+      const sz = ex.itemSize;
+      for (let i = 0; i < p.count; i++) {
+        for (let c = 0; c < sz; c++) ex.arr[(off + i) * sz + c] = src.array[i * sz + c];
+      }
+    }
     off += p.count;
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  for (const ex of extras) out.setAttribute(ex.name, new THREE.BufferAttribute(ex.arr, ex.itemSize));
   return out;
 };
 
@@ -112,10 +130,14 @@ export const strut = (a, b, radius, mat, parent, tile = 2) => {
   return m;
 };
 
-/** Static geometry batcher: merges meshes sharing a material into 1 draw call (huge speedup on SwiftShader). */
+/** Static geometry batcher with nested local transform stack (.scope / .put / .box / .cyl / .sphere).
+ *  Merges all parts sharing a material into 1 draw call (huge speedup on GPU & SwiftShader). */
 export class Batch {
   constructor() {
     this.groups = new Map();
+    this._obj = new THREE.Object3D();
+    this._base = new THREE.Matrix4();
+    this._tmpMat = new THREE.Matrix4();
   }
   add(geo, mat, cast = true) {
     const key = `${mat.uuid}_${cast ? 1 : 0}`;
@@ -125,6 +147,58 @@ export class Batch {
       this.groups.set(key, entry);
     }
     entry.geos.push(geo);
+    return this;
+  }
+  /** Push a local transform frame (pos, rot, scale) onto the stack while running `fn(this)`. */
+  scope(pos = [0, 0, 0], rot = [0, 0, 0], scale = 1, fn = null) {
+    const cb = typeof scale === 'function' ? scale : (typeof rot === 'function' ? rot : fn);
+    const p = Array.isArray(pos) ? pos : [0, 0, 0];
+    const r = Array.isArray(rot) ? rot : [0, 0, 0];
+    const s = typeof scale === 'function' ? 1 : scale;
+    const prev = this._base.clone();
+    const T = this._obj;
+    T.position.set(p[0] || 0, p[1] || 0, p[2] || 0);
+    T.rotation.set(r[0] || 0, r[1] || 0, r[2] || 0);
+    if (Array.isArray(s)) T.scale.set(s[0] ?? 1, s[1] ?? 1, s[2] ?? 1);
+    else T.scale.setScalar(typeof s === 'number' ? s : 1);
+    T.updateMatrix();
+    this._base = prev.clone().multiply(T.matrix);
+    if (typeof cb === 'function') cb(this);
+    this._base = prev;
+    return this;
+  }
+  /** Clone, normalize, transform by current stack + local (pos, rot, scale), and queue into material batch. */
+  put(geo, mat, pos = [0, 0, 0], rot = [0, 0, 0], scale = 1, cast = true) {
+    const T = this._obj;
+    T.position.set(pos[0] || 0, pos[1] || 0, pos[2] || 0);
+    T.rotation.set(rot[0] || 0, rot[1] || 0, rot[2] || 0);
+    if (Array.isArray(scale)) T.scale.set(scale[0] ?? 1, scale[1] ?? 1, scale[2] ?? 1);
+    else T.scale.setScalar(typeof scale === 'number' ? scale : 1);
+    T.updateMatrix();
+    const q = geo.index ? geo.toNonIndexed() : geo.clone();
+    if (!q.attributes.normal) q.computeVertexNormals();
+    if (!q.attributes.uv) q.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(q.attributes.position.count * 2), 2));
+    q.clearGroups();
+    this._tmpMat.multiplyMatrices(this._base, T.matrix);
+    q.applyMatrix4(this._tmpMat);
+    return this.add(q, mat, cast);
+  }
+  box(w, h, d, mat, x = 0, y = 0, z = 0, bevel = 0.02, rot = [0, 0, 0], cast = true) {
+    const g = bevel > 0 ? bevelBox(w, h, d, bevel) : new THREE.BoxGeometry(w, h, d);
+    this.put(g, mat, [x, y, z], rot, 1, cast);
+    g.dispose();
+    return this;
+  }
+  cyl(r, h, mat, x = 0, y = 0, z = 0, rot = [0, 0, 0], segs = 16, rTop = undefined, cast = true) {
+    const g = new THREE.CylinderGeometry(rTop ?? r, r, h, segs);
+    this.put(g, mat, [x, y, z], rot, 1, cast);
+    g.dispose();
+    return this;
+  }
+  sphere(r, mat, x = 0, y = 0, z = 0, scale = [1, 1, 1], cast = true) {
+    const g = new THREE.SphereGeometry(r, 14, 10);
+    this.put(g, mat, [x, y, z], [0, 0, 0], scale, cast);
+    g.dispose();
     return this;
   }
   build(parent) {
@@ -138,6 +212,12 @@ export class Batch {
     }
     this.groups.clear();
     return meshes;
+  }
+  buildGroup(parent = null) {
+    const g = new THREE.Group();
+    this.build(g);
+    if (parent) parent.add(g);
+    return g;
   }
 }
 
@@ -1816,4 +1896,565 @@ export const resolveClearance = (x, z, radius = 0.28, obstacles = [], opts = {})
     }
   }
   return { x: cx, z: cz, moved: Math.hypot(cx - x, cz - z) > 1e-4, hits: allHits };
+};
+
+// ---------------- Maquette Geometry Primitives & Multi-Part Prop Builders ----------------
+const _maquetteMat = (color, { rough = 0.65, metal = 0.0, emissive = null, emissiveI = 0 } = {}) => {
+  const opts = { color, roughness: rough, metalness: metal };
+  if (emissive) { opts.emissive = new THREE.Color(emissive); opts.emissiveIntensity = emissiveI; }
+  return new THREE.MeshStandardMaterial(opts);
+};
+const _darkenHex = (hex, k = 0.65) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
+const _hash1 = (i, s = 0) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return v - Math.floor(v); };
+
+const _makeDecalTex = (txt, w, h, ink = '#f2f0e6', font = 'bold 96px Arial', bg = null) => {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d');
+  if (g) {
+    if (bg) { g.fillStyle = bg; g.fillRect(0, 0, w, h); }
+    g.fillStyle = ink;
+    g.font = font;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(txt, w / 2, h / 2 + h * 0.04);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+};
+
+/** Extruded annular arc sector in XY plane centered along Z (fenders, canvas ribs, window arches). */
+export const archGeo = (r0, r1, a0, a1, depth, seg = 20) => {
+  const s = new THREE.Shape();
+  s.absarc(0, 0, r1, a0, a1, false);
+  s.absarc(0, 0, r0, a1, a0, true);
+  s.closePath();
+  const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: seg });
+  g.translate(0, 0, -depth / 2);
+  g.computeVertexNormals();
+  return boxProjectUv(g, 1.5);
+};
+
+/** Extruded 2D polygon profile centered along Z (fence pickets, gables, brackets). */
+export const profileGeo = (pts, depth, bevel = 0) => {
+  const sh = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+  const g = new THREE.ExtrudeGeometry(sh, {
+    depth,
+    bevelEnabled: bevel > 0,
+    bevelSize: bevel,
+    bevelThickness: bevel,
+    bevelSegments: 1,
+  });
+  g.translate(0, 0, -depth / 2);
+  g.computeVertexNormals();
+  return boxProjectUv(g, 1.5);
+};
+
+const _archShape = (w, h) => {
+  const s = new THREE.Shape();
+  const yA = Math.max(0.05, h - w / 2);
+  s.moveTo(-w / 2, 0);
+  s.lineTo(w / 2, 0);
+  s.lineTo(w / 2, yA);
+  s.absarc(0, yA, w / 2, 0, Math.PI, false);
+  s.lineTo(-w / 2, 0);
+  return s;
+};
+
+/** Instanced wooden picket fence along polyline `pts` ([[x, z], ...]) with posts, rails, and tilted pickets. */
+export const picketFence3D = (pts, opts = {}) => {
+  const h = opts.height ?? 1.05;
+  const step = opts.step ?? 0.155;
+  const wood = opts.woodMat || _maquetteMat(opts.color ?? '#9d7448', { rough: 0.85 });
+  const snow = opts.snowMat || null;
+  const seed = opts.seed ?? 1;
+  const A = new Batch();
+  const mats = [];
+  const T = new THREE.Object3D();
+  const capGeo = profileGeo([[-0.07, 0], [0.07, 0], [0, 0.08]], 0.12);
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
+    const L = Math.hypot(x1 - x0, z1 - z0);
+    if (L < 0.05) continue;
+    const ang = Math.atan2(-(z1 - z0), x1 - x0);
+    const np = Math.max(1, Math.round(L / 1.9));
+    for (let k = 0; k <= np; k++) {
+      if (k === 0 && i > 0) continue;
+      const u = k / np, x = x0 + (x1 - x0) * u, z = z0 + (z1 - z0) * u;
+      A.box(0.12, h + 0.14, 0.12, wood, x, (h + 0.14) / 2, z, 0.015, [0, ang, 0]);
+      A.put(capGeo, wood, [x, h + 0.14, z], [0, ang, 0]);
+      if (snow) A.sphere(0.1, snow, x, h + 0.2, z, [1, 0.55, 1]);
+    }
+    for (const hy of [0.28, 0.76]) {
+      A.box(L, 0.07, 0.045, wood, (x0 + x1) / 2, hy * h, (z0 + z1) / 2, 0, [0, ang, 0]);
+    }
+    const n = Math.max(1, Math.floor(L / step));
+    const nx = -Math.sin(ang), nz = -Math.cos(ang);
+    for (let k = 0; k < n; k++) {
+      const u = (k + 0.5) / n, j = i * 977 + k;
+      T.position.set(x0 + (x1 - x0) * u + nx * 0.04, -0.02, z0 + (z1 - z0) * u + nz * 0.04);
+      T.rotation.set(0, ang, (_hash1(j, seed) - 0.5) * 0.09);
+      T.scale.set(1, 0.93 + 0.12 * _hash1(j, seed + 1), 1);
+      T.updateMatrix();
+      mats.push(T.matrix.clone());
+    }
+  }
+  capGeo.dispose();
+  const g = A.buildGroup(opts.parent || null);
+  const pGeo = profileGeo([[-0.046, 0], [0.046, 0], [0.046, h - 0.07], [0, h], [-0.046, h - 0.07]], 0.024);
+  const im = new THREE.InstancedMesh(pGeo, wood, Math.max(1, mats.length));
+  im.count = mats.length;
+  mats.forEach((m, idx) => im.setMatrixAt(idx, m));
+  im.castShadow = true;
+  im.receiveShadow = true;
+  im.frustumCulled = false;
+  g.add(im);
+  return g;
+};
+
+/** Arched architectural window facing +Z: glass pane, outer frame, mullions, keystone, projecting sill, optional snow. */
+export const archWindow3D = (opts = {}) => {
+  const w = opts.w ?? 1.4, h = opts.h ?? 2.2;
+  const x = opts.x ?? 0, y = opts.y ?? 0, z = opts.z ?? 0;
+  const frameMat = opts.frameMat || _maquetteMat('#47372a', { rough: 0.78 });
+  const glassMat = opts.glassMat || (opts.lit
+    ? _maquetteMat('#ffe9a6', { rough: 0.18, emissive: '#ffaa38', emissiveI: 2.0 })
+    : _maquetteMat('#1d2a3d', { rough: 0.12, metal: 0.35 }));
+  const stoneMat = opts.stoneMat || _maquetteMat('#9c968c', { rough: 0.88 });
+  const archMat = opts.archMat || _maquetteMat('#b0a695', { rough: 0.88 });
+  const snowMat = opts.snowMat || null;
+  const A = opts.batch || new Batch();
+  const yA = Math.max(0.05, h - w / 2);
+
+  A.scope([x, y, z], opts.rot || [0, 0, 0], 1, () => {
+    const gPane = new THREE.ExtrudeGeometry(_archShape(w, h), { depth: 0.03, bevelEnabled: false, curveSegments: 16 });
+    A.put(gPane, glassMat, [0, 0, 0], [0, 0, 0], 1, false);
+    gPane.dispose();
+
+    const fr = _archShape(w + 0.22, h + 0.11);
+    fr.holes.push(_archShape(Math.max(0.1, w - 0.06), Math.max(0.1, h - 0.03)));
+    const gFrame = new THREE.ExtrudeGeometry(fr, { depth: 0.16, bevelEnabled: false, curveSegments: 16 });
+    A.put(gFrame, frameMat, [0, 0, 0]);
+    gFrame.dispose();
+
+    for (const k of [-1, 1]) A.box(0.07, yA, 0.08, frameMat, (k * w) / 6, yA / 2, 0.07, 0);
+    for (let j = 1; j * 0.75 < yA; j++) A.box(w, 0.06, 0.08, frameMat, 0, j * 0.75, 0.07, 0);
+    A.box(w, 0.08, 0.09, frameMat, 0, yA, 0.07, 0);
+    for (const a of [Math.PI / 4, Math.PI / 2, (3 * Math.PI) / 4]) {
+      A.box(w / 2, 0.06, 0.08, frameMat, (Math.cos(a) * w) / 4, yA + (Math.sin(a) * w) / 4, 0.07, 0, [0, 0, a]);
+    }
+    const gArch = archGeo(w / 2 + 0.11, w / 2 + 0.42, 0, Math.PI, 0.12, 18);
+    A.put(gArch, archMat, [0, yA + 0.05, 0.06]);
+    gArch.dispose();
+
+    A.box(0.32, 0.46, 0.20, stoneMat, 0, yA + w / 2 + 0.30, 0.08, 0.02);
+    A.box(w + 0.56, 0.16, 0.40, stoneMat, 0, -0.08, 0.15, 0.03);
+    if (snowMat) A.box(w + 0.46, 0.10, 0.32, snowMat, 0, 0.04, 0.18, 0.04);
+  });
+
+  return opts.batch ? A : A.buildGroup(opts.parent || null);
+};
+
+/** 200L metal oil drum with raised ribs and optional snow cap. */
+export const oilDrum3D = (opts = {}) => {
+  const o = typeof opts === 'string' ? { color: opts } : opts;
+  const paint = o.mat || _maquetteMat(o.color ?? '#3f6f8a', { rough: 0.45, metal: 0.25 });
+  const A = new Batch();
+  A.cyl(0.29, 0.88, paint, 0, 0.44, 0, [0, 0, 0], 24);
+  const ring = new THREE.TorusGeometry(0.292, 0.014, 6, 28);
+  for (const y of [0.06, 0.30, 0.58, 0.82]) A.put(ring, paint, [0, y, 0], [Math.PI / 2, 0, 0]);
+  ring.dispose();
+  if (o.snowMat) {
+    const cap = new THREE.SphereGeometry(0.30, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+    A.put(cap, o.snowMat, [0, 0.88, 0], [0, 0, 0], [1, 0.35, 1]);
+    cap.dispose();
+  }
+  return A.buildGroup(o.parent || null);
+};
+
+/** Wooden shipping pallet (3 stringers + 7 deck boards). */
+export const pallet3D = (opts = {}) => {
+  const wood = opts.woodMat || _maquetteMat(opts.color ?? '#ad804f', { rough: 0.86 });
+  const A = new Batch();
+  for (const z of [-0.45, 0, 0.45]) A.box(1.2, 0.10, 0.10, wood, 0, 0.05, z, 0.01);
+  for (let i = 0; i < 7; i++) A.box(0.14, 0.025, 1.0, wood, -0.53 + i * 0.177, 0.113, 0, 0.006);
+  if (opts.snowMat) A.box(1.1, 0.06, 0.9, opts.snowMat, 0, 0.15, 0, 0.03);
+  return A.buildGroup(opts.parent || null);
+};
+
+const _addCrate = (A, w, h, d, wood, trim, x, y, z, ry = 0) => A.scope([x, y, z], [0, ry, 0], 1, () => {
+  A.box(w, h, d, wood, 0, h / 2, 0, 0.012);
+  for (const s of [-1, 1]) {
+    for (const yy of [0.07, h - 0.07]) {
+      A.box(w + 0.03, 0.08, 0.025, trim, 0, yy, s * (d / 2 + 0.008), 0.006);
+      A.box(0.025, 0.08, d + 0.03, trim, s * (w / 2 + 0.008), yy, 0, 0.006);
+    }
+    for (const xx of [-w / 2 + 0.05, w / 2 - 0.05]) A.box(0.08, h, 0.025, trim, xx, h / 2, s * (d / 2 + 0.008), 0.006);
+  }
+});
+
+/** Stack of 3 slatted wooden crates (batched into 2 draw calls). */
+export const crateStack3D = (opts = {}) => {
+  const wood = opts.woodMat || _maquetteMat(opts.color ?? '#bc7d42', { rough: 0.85 });
+  const trim = opts.trimMat || _maquetteMat(opts.trimColor ?? '#8b572a', { rough: 0.88 });
+  const seed = opts.seed ?? 1;
+  const A = new Batch();
+  _addCrate(A, 0.80, 0.55, 0.60, wood, trim, 0, 0, 0, 0.05);
+  _addCrate(A, 0.80, 0.55, 0.60, wood, trim, 0.84, 0, 0.04, -0.06);
+  _addCrate(A, 0.74, 0.50, 0.56, wood, trim, 0.40, 0.55, 0.02, 0.18 * (_hash1(seed, 2) - 0.5) + 0.1);
+  if (opts.snowMat) {
+    A.box(0.70, 0.07, 0.52, opts.snowMat, 0.40, 1.07, 0.02, 0.03, [0, 0.1, 0]);
+    A.box(0.30, 0.05, 0.50, opts.snowMat, -0.20, 0.57, 0, 0.025);
+    A.box(0.35, 0.05, 0.50, opts.snowMat, 1.05, 0.57, 0.04, 0.025);
+  }
+  return A.buildGroup(opts.parent || null);
+};
+
+/** Stack of old rubber tires (batched into 1 draw call). */
+export const tireStack3D = (opts = {}) => {
+  const count = opts.count ?? 3;
+  const rubber = opts.rubberMat || _maquetteMat('#23262b', { rough: 0.85 });
+  const A = new Batch();
+  const torus = new THREE.TorusGeometry(0.34, 0.13, 12, 24);
+  for (let i = 0; i < count; i++) {
+    A.put(torus, rubber, [0.03 * Math.sin(i * 2), 0.13 + i * 0.25, 0.03 * Math.cos(i * 3)], [Math.PI / 2, 0, 0]);
+  }
+  torus.dispose();
+  if (opts.snowMat) {
+    const cap = new THREE.TorusGeometry(0.34, 0.10, 8, 24);
+    A.put(cap, opts.snowMat, [0, 0.13 + (count - 1) * 0.25 + 0.10, 0], [Math.PI / 2, 0, 0], [1, 1, 0.5]);
+    cap.dispose();
+  }
+  return A.buildGroup(opts.parent || null);
+};
+
+/** Workshop workbench (1.74 x 0.70 m, top at y = 0.92 m) with drawers, red toolbox, blue vise, wrench, screwdriver & oil can. */
+export const workbench3D = (opts = {}) => {
+  const W = opts.woodMat || _maquetteMat(opts.woodColor ?? '#b47c45', { rough: 0.82 });
+  const D = opts.darkWoodMat || _maquetteMat(opts.darkWoodColor ?? '#7d522c', { rough: 0.86 });
+  const brass = _maquetteMat('#d9a441', { rough: 0.28, metal: 0.55 });
+  const steel = _maquetteMat('#b9c1c9', { rough: 0.28, metal: 0.55 });
+  const blue = _maquetteMat('#2b7f95', { rough: 0.45, metal: 0.15 });
+  const red = _maquetteMat(opts.accent ?? '#c62828', { rough: 0.45, metal: 0.15 });
+  const dark = _maquetteMat('#23272d', { rough: 0.65 });
+  const A = new Batch();
+
+  A.box(1.74, 0.07, 0.66, W, 0, 0.885, 0, 0.015);
+  for (const [x, z] of [[-0.78, -0.27], [0.78, -0.27], [-0.78, 0.27], [0.78, 0.27]]) {
+    A.box(0.085, 0.85, 0.085, W, x, 0.425, z, 0.012);
+  }
+  for (const s of [-1, 1]) {
+    A.box(1.48, 0.13, 0.03, W, 0, 0.785, s * 0.285, 0.008);
+    A.box(0.03, 0.13, 0.48, W, s * 0.795, 0.785, 0, 0.008);
+    A.box(1.48, 0.05, 0.05, W, 0, 0.20, s * 0.27, 0.008);
+  }
+  A.box(1.50, 0.03, 0.50, D, 0, 0.24, 0, 0.006);
+
+  // Drawers with brass knobs (+Z side)
+  A.box(0.50, 0.56, 0.58, W, 0.50, 0.57, 0, 0.012);
+  for (const y of [0.71, 0.45]) {
+    A.box(0.44, 0.22, 0.03, D, 0.50, y, 0.292, 0.012);
+    A.sphere(0.022, brass, 0.50, y, 0.322);
+  }
+
+  // Red metal toolbox on lower shelf
+  A.box(0.52, 0.20, 0.24, red, -0.32, 0.355, 0.05, 0.02);
+  A.box(0.54, 0.04, 0.26, red, -0.32, 0.47, 0.05, 0.015);
+  const handle = archGeo(0.07, 0.085, 0, Math.PI, 0.02, 10);
+  A.put(handle, dark, [-0.32, 0.49, 0.05]);
+  handle.dispose();
+  A.box(0.05, 0.04, 0.012, steel, -0.32, 0.43, 0.175, 0);
+
+  // Blue bench vise with steel jaws & screw handle
+  A.scope([0.05, 0.92, 0.10], [0, 0, 0], 1, () => {
+    A.box(0.20, 0.03, 0.20, blue, 0, 0.015, -0.02, 0.008);
+    A.box(0.11, 0.10, 0.10, blue, 0, 0.075, -0.07, 0.015);
+    A.box(0.15, 0.085, 0.04, blue, 0, 0.145, -0.036, 0.008);
+    A.box(0.15, 0.085, 0.04, blue, 0, 0.145, 0.036, 0.008);
+    A.box(0.15, 0.03, 0.008, steel, 0, 0.172, -0.013, 0);
+    A.box(0.15, 0.03, 0.008, steel, 0, 0.172, 0.013, 0);
+    A.box(0.06, 0.05, 0.20, blue, 0, 0.085, 0.07, 0.008);
+    A.cyl(0.013, 0.20, steel, 0, 0.085, 0.20, [Math.PI / 2, 0, 0], 8);
+    A.cyl(0.007, 0.17, steel, 0, 0.07, 0.29, [0, 0, 0.5], 6);
+    A.sphere(0.014, steel, -0.04, 0.145, 0.29);
+    A.sphere(0.014, steel, 0.04, -0.005, 0.29);
+  });
+
+  // Loose tools on benchtop: wrench, screwdriver, brass oil can
+  const jaw = new THREE.TorusGeometry(0.024, 0.009, 6, 12, Math.PI * 1.5);
+  A.scope([0.42, 0.925, -0.12], [0, 0.5, 0], 1, () => {
+    A.box(0.20, 0.01, 0.028, steel, 0, 0, 0, 0);
+    for (const s of [-1, 1]) A.put(jaw, steel, [s * 0.115, 0, 0], [Math.PI / 2, 0, s > 0 ? 0 : Math.PI]);
+  });
+  jaw.dispose();
+  A.scope([0.66, 0.935, 0.20], [0, -0.9, 0], 1, () => {
+    A.cyl(0.016, 0.10, red, 0, 0, 0, [0, 0, Math.PI / 2], 10);
+    A.cyl(0.005, 0.14, steel, 0.12, 0, 0, [0, 0, Math.PI / 2], 6);
+  });
+  A.scope([-0.20, 0.925, -0.20], [0, 0, 0], 1, () => {
+    A.cyl(0.045, 0.07, brass, 0, 0.035, 0, [0, 0, 0], 12);
+    A.cyl(0.045, 0.05, brass, 0, 0.095, 0, [0, 0, 0], 12, 0.008);
+    A.cyl(0.006, 0.16, brass, 0.07, 0.14, 0, [0, 0, -1.0], 6);
+  });
+  if (opts.snowMat) {
+    A.box(0.34, 0.05, 0.60, opts.snowMat, -0.68, 0.94, 0, 0.025);
+    A.box(0.90, 0.04, 0.12, opts.snowMat, 0.30, 0.935, -0.29, 0.02);
+  }
+  return A.buildGroup(opts.parent || null);
+};
+
+/** Tapered courtyard street lamp with curved gooseneck arm, shade, and glowing bulb. */
+export const streetLamp3D = (opts = {}) => {
+  const h = opts.height ?? 5.2;
+  const iron = opts.poleMat || _maquetteMat(opts.color ?? '#2f3b46', { rough: 0.55, metal: 0.3 });
+  const A = new Batch();
+  A.cyl(0.13, 0.50, iron, 0, 0.25, 0, [0, 0, 0], 12, 0.09);
+  A.cyl(0.075, h, iron, 0, h / 2, 0, [0, 0, 0], 12, 0.05);
+  for (const y of [0.55, h * 0.5, h - 0.1]) A.cyl(0.085, 0.07, iron, 0, y, 0, [0, 0, 0], 12);
+  const armCurve = new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(0, h - 0.15, 0),
+    new THREE.Vector3(0.10, h + 0.55, 0),
+    new THREE.Vector3(0.85, h + 0.35, 0),
+  );
+  const armGeo = new THREE.TubeGeometry(armCurve, 14, 0.03, 8);
+  A.put(armGeo, iron);
+  armGeo.dispose();
+  A.cyl(0.02, 0.60, iron, 0.35, h + 0.15, 0, [0, 0, -0.9], 6);
+  A.cyl(0.32, 0.20, iron, 0.85, h + 0.24, 0, [0, 0, 0], 16, 0.07);
+  A.cyl(0.07, 0.10, iron, 0.85, h + 0.38, 0, [0, 0, 0], 10);
+  if (opts.snowMat) A.sphere(0.30, opts.snowMat, 0.85, h + 0.33, 0, [1, 0.3, 1]);
+  const g = A.buildGroup(opts.parent || null);
+  const bulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.10, 12, 8),
+    _maquetteMat('#fff3d0', { rough: 0.2, emissive: '#ffc878', emissiveI: opts.bulbIntensity ?? 2.4 }),
+  );
+  bulb.position.set(0.85, h + 0.12, 0);
+  g.add(bulb);
+  g.userData.bulbPos = [0.85, h + 0.12, 0];
+  return g;
+};
+
+/** Detailed maquette truck wheel (lathe tire + treads + painted rim + hub + 6 lug bolts). Axle along Z. */
+export const wheel3D = (opts = {}) => {
+  const R = opts.radius ?? 0.46;
+  const side = opts.side ?? 1;
+  const dual = Boolean(opts.dual);
+  const rubber = opts.rubberMat || _maquetteMat('#17181b', { rough: 0.88 });
+  const rim = opts.rimMat || _maquetteMat(opts.rimColor ?? '#6f7d3c', { rough: 0.5 });
+  const iron = opts.ironMat || _maquetteMat('#23272d', { rough: 0.55, metal: 0.25 });
+  const A = opts.batch || new Batch();
+  const x = opts.x ?? 0, y = opts.y ?? 0, z = opts.z ?? 0;
+
+  const k = R / 0.46;
+  const prof = [[0.27, -0.125], [0.40, -0.135], [0.445, -0.11], [0.46, -0.06], [0.46, 0.06], [0.445, 0.11], [0.40, 0.135], [0.27, 0.125]]
+    .map(([r, a]) => new THREE.Vector2(r, a));
+  const tireGeo = new THREE.LatheGeometry(prof, 24);
+  const lugGeo = new THREE.BoxGeometry(0.035, 0.055, 0.10);
+  const ringGeo = new THREE.TorusGeometry(0.262, 0.02, 8, 24);
+
+  const buildOne = (dz) => A.scope([x, y, z + dz], [0, 0, 0], k, () => {
+    A.put(tireGeo, rubber, [0, 0, 0], [Math.PI / 2, 0, 0]);
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      A.put(lugGeo, rubber, [Math.cos(a) * 0.462, Math.sin(a) * 0.462, i % 2 ? 0.055 : -0.055], [0, 0, a + (i % 2 ? 0.25 : -0.25)]);
+    }
+    A.cyl(0.275, 0.20, rim, 0, 0, 0, [Math.PI / 2, 0, 0], 20);
+    A.put(ringGeo, rim, [0, 0, side * 0.105]);
+    A.cyl(0.19, 0.03, iron, 0, 0, side * 0.09, [Math.PI / 2, 0, 0], 18);
+    A.cyl(0.085, 0.12, rim, 0, 0, side * 0.13, [Math.PI / 2, 0, 0], 12);
+    A.cyl(0.045, 0.04, iron, 0, 0, side * 0.20, [Math.PI / 2, 0, 0], 10);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      A.cyl(0.02, 0.035, iron, Math.cos(a) * 0.14, Math.sin(a) * 0.14, side * 0.115, [Math.PI / 2, 0, 0], 6);
+    }
+  });
+  buildOne(0);
+  if (dual) buildOne(-side * 0.29);
+  tireGeo.dispose();
+  lugGeo.dispose();
+  ringGeo.dispose();
+  return opts.batch ? A : A.buildGroup(opts.parent || null);
+};
+
+/** 1940s maquette truck (~5.9 m, nose +X) with optional open bed, door number decals, snow cap, and spinning wheels. */
+export const classicTruck3D = (opts = {}) => {
+  const col = opts.color ?? '#6f7d3c';
+  const P = _maquetteMat(col, { rough: 0.48 });
+  const P2 = _maquetteMat(_darkenHex(col, 0.62), { rough: 0.56 });
+  const iron = _maquetteMat('#23272d', { rough: 0.60, metal: 0.20 });
+  const rubber = _maquetteMat('#17181b', { rough: 0.88 });
+  const chrome = _maquetteMat('#d5dbe0', { rough: 0.20, metal: 0.65 });
+  const canvasMat = _maquetteMat(opts.canvasColor ?? '#a9a276', { rough: 0.92 });
+  const wood = _maquetteMat(_darkenHex(col, 0.80), { rough: 0.82 });
+  const rope = _maquetteMat('#d9c9a0', { rough: 0.92 });
+  const glass = _maquetteMat('#16202e', { rough: 0.10, metal: 0.45 });
+  const lens = _maquetteMat('#fff3cf', { rough: 0.2, emissive: '#ffd27a', emissiveI: opts.headlightIntensity ?? 0.9 });
+
+  const A = new Batch();
+  const N = opts.snowMat || null;
+  const X = [0, 0, Math.PI / 2], Z = [Math.PI / 2, 0, 0];
+
+  // Frame rails, crossmembers, axles, fuel tank, exhaust
+  for (const s of [-1, 1]) A.box(5.5, 0.15, 0.09, iron, -0.15, 0.74, s * 0.42, 0.015);
+  for (const x of [-2.7, -1.5, -0.3, 1.0, 2.3]) A.box(0.10, 0.10, 0.84, iron, x, 0.72, 0, 0);
+  A.cyl(0.05, 1.75, iron, 2.0, 0.46, 0, Z, 10);
+  A.cyl(0.06, 1.75, iron, -1.5, 0.46, 0, Z, 10);
+  A.sphere(0.19, iron, -1.5, 0.46, 0, [1, 1, 0.8]);
+  A.cyl(0.035, 2.6, iron, -0.2, 0.52, 0, X, 8);
+  A.cyl(0.19, 0.90, P2, -0.25, 0.56, 0.74, X, 14);
+  A.cyl(0.04, 0.05, chrome, -0.40, 0.76, 0.74, [0, 0, 0], 10);
+  A.cyl(0.035, 2.4, iron, -0.90, 0.44, -0.66, X, 8);
+  A.cyl(0.085, 0.50, iron, -0.40, 0.44, -0.66, X, 12);
+
+  // Curved front fenders, running boards & rear mudguards
+  const fenderGeo = archGeo(0.56, 0.60, 0.2, Math.PI * 1.02, 0.40, 20);
+  for (const s of [-1, 1]) {
+    A.put(fenderGeo, P, [2.0, 0.48, s * 0.87]);
+    A.box(0.50, 0.04, 0.40, P, 2.62, 0.62, s * 0.87, 0.015, [0, 0, -0.5]);
+    A.box(1.25, 0.045, 0.32, P2, 0.78, 0.66, s * 0.98, 0.015);
+    A.box(1.25, 0.03, 0.60, P2, -1.5, 1.02, s * 0.84, 0.01);
+    A.box(0.03, 0.34, 0.50, rubber, -2.16, 0.82, s * 0.84, 0);
+  }
+  fenderGeo.dispose();
+
+  // Hood, louver panels, chrome hinge, radiator grille
+  A.box(1.42, 0.50, 0.94, P, 1.93, 1.17, 0, 0.07);
+  for (const s of [-1, 1]) {
+    A.box(1.38, 0.022, 0.50, P, 1.93, 1.445, s * 0.245, 0.01, [s * 0.16, 0, 0]);
+    A.box(1.30, 0.36, 0.02, P, 1.93, 1.17, s * 0.478, 0.01);
+    for (let i = 0; i < 9; i++) A.box(0.022, 0.26, 0.03, P2, 1.4 + i * 0.13, 1.17, s * 0.49, 0, [0, s * 0.5, 0]);
+  }
+  A.cyl(0.016, 1.40, chrome, 1.93, 1.488, 0, X, 8);
+  A.cyl(0.04, 0.07, chrome, 2.56, 1.50, 0, [0, 0, 0], 10);
+  A.box(0.12, 0.78, 1.00, P, 2.64, 1.13, 0, 0.05);
+  A.box(0.05, 0.62, 0.82, iron, 2.69, 1.13, 0, 0);
+  for (let i = 0; i < 9; i++) A.cyl(0.014, 0.62, chrome, 2.725, 1.13, -0.36 + i * 0.09, [0, 0, 0], 8);
+  A.cyl(0.014, 0.84, chrome, 2.728, 1.13, 0, Z, 8);
+
+  // Headlights, front bumper & tow hooks
+  const rimTorus = new THREE.TorusGeometry(0.125, 0.016, 8, 20);
+  const hookTorus = new THREE.TorusGeometry(0.05, 0.014, 6, 12);
+  for (const s of [-1, 1]) {
+    A.sphere(0.13, P, 2.42, 1.14, s * 0.70, [1.25, 1, 1]);
+    A.cyl(0.022, 0.26, iron, 2.42, 0.98, s * 0.70, [0, 0, 0], 8);
+    A.put(rimTorus, chrome, [2.56, 1.14, s * 0.70], [0, Math.PI / 2, 0]);
+    A.cyl(0.115, 0.02, lens, 2.565, 1.14, s * 0.70, X, 18);
+    A.box(0.34, 0.05, 0.06, iron, 2.72, 0.62, s * 0.42, 0);
+    A.put(hookTorus, iron, [2.95, 0.62, s * 0.60], [Math.PI / 2, 0, 0]);
+  }
+  rimTorus.dispose();
+  hookTorus.dispose();
+  A.box(0.07, 0.15, 2.10, iron, 2.88, 0.62, 0, 0.02);
+
+  // Cab, doors, handles, windows, visor, mirrors
+  A.box(1.20, 0.78, 1.90, P, 0.65, 1.19, 0, 0.06);
+  A.box(0.07, 0.70, 1.86, P, 0.085, 1.90, 0, 0.02);
+  A.box(1.34, 0.10, 1.96, P, 0.68, 2.29, 0, 0.045);
+  for (const s of [-1, 0, 1]) A.box(0.06, 0.68, 0.06, P, 1.215, 1.90, s * 0.91, 0.015);
+  for (const s of [-1, 1]) {
+    A.box(0.02, 0.60, 0.84, glass, 1.20, 1.90, s * 0.455, 0);
+    A.box(1.02, 0.60, 0.02, glass, 0.66, 1.90, s * 0.925, 0);
+    A.box(1.10, 0.05, 0.05, P, 0.66, 1.585, s * 0.94, 0);
+    A.box(0.92, 0.66, 0.025, P, 0.62, 1.20, s * 0.955, 0.012);
+    A.cyl(0.014, 0.15, chrome, 0.30, 1.44, s * 0.985, X, 8);
+    A.cyl(0.01, 0.34, iron, 1.30, 1.82, s * 1.08, [s * 0.9, 0, 0], 6);
+    A.cyl(0.075, 0.015, iron, 1.30, 1.92, s * 1.22, X, 12);
+  }
+  A.box(0.40, 0.28, 0.02, glass, 0.05, 1.95, 0, 0, [0, Math.PI / 2, 0]);
+  A.box(0.30, 0.025, 1.84, P2, 1.36, 2.20, 0, 0.01, [0, 0, -0.32]);
+
+  // Cargo bed planks, stakes & optional ribbed canvas canopy
+  A.box(3.05, 0.07, 2.12, wood, -1.55, 0.95, 0, 0.01);
+  for (let i = 0; i < 5; i++) A.box(0.08, 0.10, 2.00, iron, -2.9 + i * 0.68, 0.87, 0, 0);
+  for (const s of [-1, 1]) {
+    for (let j = 0; j < 3; j++) A.box(3.05, 0.17, 0.04, wood, -1.55, 1.09 + j * 0.19, s * 1.04, 0.012);
+    for (let i = 0; i < 5; i++) A.box(0.07, 0.66, 0.05, P2, -2.95 + i * 0.70, 1.26, s * 1.075, 0.01);
+  }
+  for (const x of [-0.045, -3.055]) for (let j = 0; j < 3; j++) A.box(0.04, 0.17, 2.04, wood, x, 1.09 + j * 0.19, 0, 0.012);
+
+  const openBed = Boolean(opts.openBed);
+  const yL = 1.58, rL = 1.02;
+  if (!openBed) {
+    const canopyGeo = archGeo(rL - 0.02, rL, 0, Math.PI, 3.0, 24);
+    const ribGeo = archGeo(rL - 0.005, rL + 0.03, 0, Math.PI, 0.06, 24);
+    const endGeo = new THREE.CircleGeometry(rL - 0.01, 22, 0, Math.PI);
+    A.put(canopyGeo, canvasMat, [-1.55, yL, 0], [0, Math.PI / 2, 0], [1, 0.86, 1]);
+    for (let i = 0; i < 6; i++) A.put(ribGeo, canvasMat, [-3.02 + i * 0.588, yL, 0], [0, Math.PI / 2, 0], [1, 0.86, 1]);
+    for (const x of [-3.04, -0.06]) A.put(endGeo, canvasMat, [x, yL, 0], [0, x < -1 ? -Math.PI / 2 : Math.PI / 2, 0], [1, 0.86, 1]);
+    canopyGeo.dispose();
+    ribGeo.dispose();
+    endGeo.dispose();
+    for (const s of [-1, 1]) {
+      A.box(3.0, 0.09, 0.03, canvasMat, -1.55, yL - 0.03, s * (rL - 0.01), 0);
+      for (let i = 0; i < 10; i++) {
+        A.cyl(0.008, 0.36, rope, -2.925 + i * 0.30, 1.42, s * 1.07, [0, 0, (i % 2 ? 1 : -1) * 0.42], 5);
+      }
+    }
+  }
+
+  if (N) {
+    if (!openBed) {
+      const sCan = archGeo(rL + 0.005, rL + 0.07, Math.PI * 0.27, Math.PI * 0.73, 2.96, 16);
+      A.put(sCan, N, [-1.55, yL, 0], [0, Math.PI / 2, 0], [1, 0.86, 1]);
+      sCan.dispose();
+    }
+    A.box(1.28, 0.10, 1.90, N, 0.66, 2.37, 0, 0.05);
+    A.box(0.10, 0.05, 1.90, N, 2.88, 0.71, 0, 0.02);
+  }
+
+  const separateWheels = opts.separateWheels !== false;
+  const wheels = [];
+  if (!separateWheels) {
+    for (const s of [-1, 1]) {
+      wheel3D({ batch: A, x: 2.0, y: 0.46, z: s * 0.86, side: s, rubberMat: rubber, rimMat: P, ironMat: iron });
+      wheel3D({ batch: A, x: -1.5, y: 0.46, z: s * 0.90, side: s, dual: true, rubberMat: rubber, rimMat: P, ironMat: iron });
+    }
+  }
+
+  const group = A.buildGroup(opts.parent || null);
+  if (separateWheels) {
+    for (const [wx, wz, s, dual] of [[2.0, 0.86, 1, false], [2.0, -0.86, -1, false], [-1.5, 0.90, 1, true], [-1.5, -0.90, -1, true]]) {
+      const wg = wheel3D({ side: s, dual, rubberMat: rubber, rimMat: P, ironMat: iron });
+      wg.position.set(wx, 0.46, wz);
+      group.add(wg);
+      wheels.push(wg);
+    }
+  }
+
+  const decals = [];
+  if (opts.number) {
+    const tex = _makeDecalTex(String(opts.number), 256, 128);
+    if (tex) {
+      const dm = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.5, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 });
+      for (const s of [-1, 1]) {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.28), dm);
+        m.position.set(0.62, 1.20, s * 0.972);
+        if (s < 0) m.rotation.y = Math.PI;
+        m.receiveShadow = true;
+        group.add(m);
+        decals.push(m);
+      }
+    }
+  }
+
+  const hoodCap = new THREE.Mesh(new THREE.SphereGeometry(0.50, 18, 8, 0, Math.PI * 2, 0, Math.PI / 2), N || P);
+  hoodCap.scale.set(1.3, 0.10, 0.92);
+  hoodCap.position.set(1.93, 1.47, 0);
+  hoodCap.castShadow = true;
+  hoodCap.receiveShadow = true;
+  hoodCap.visible = Boolean(N);
+  group.add(hoodCap);
+
+  return {
+    group,
+    hoodCap,
+    decals,
+    wheels,
+    setWheelSpin: (rad) => { for (const w of wheels) w.rotation.z = -rad; },
+  };
 };

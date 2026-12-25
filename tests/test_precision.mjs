@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -153,4 +154,69 @@ test('torso-avoiding arm IK keeps hand pinned, bows outside torso mesh, and repo
   assert.ok(Math.abs(wp[2] - handPos[2]) < 1e-5);
 
   pool.dispose();
+});
+
+test('Actor3D getHeadWorld / getFeetWorld detect grounded vs sunken feet and core.js/render.mjs wire camera & framing audits', () => {
+  const rig = new Actor3D({ build: 'adult', jacket: '#336699' }, { renderMode: 'A' });
+  const m = getActorMetrics({ build: 'adult', jacket: '#336699' }, 1);
+
+  // Standing flush at y=0
+  rig.applyState({ x: 1, y: 0, z: -2 });
+  const head0 = rig.getHeadWorld();
+  assert.ok(Math.abs(head0[0] - 1) < 1e-3 && Math.abs(head0[1] - m.headCenterY) < 0.05 && Math.abs(head0[2] - (-2)) < 0.06);
+  const feet0 = rig.getFeetWorld();
+  const minSole0 = Math.min(feet0.L[1], feet0.R[1]) - feet0.soleOffset;
+  assert.ok(minSole0 >= feet0.groundY - 0.01, `normal stand should not sink: minSole=${minSole0}`);
+
+  // Standing on raised deck y=6 + built-in stances stay above groundY
+  for (const st of [
+    { y: 6, stance: 'normal' },
+    { y: 6, stance: 'wide' },
+    { y: 6, stance: 'lungeR' },
+    { y: 6, stance: 'cower' },
+    { y: 6, mode: 'sit' },
+    { y: 6, mode: 'march', walkPhase: 0.35, stepLen: 0.56 },
+  ]) {
+    rig.applyState(st);
+    const ft = rig.getFeetWorld();
+    const sole = Math.min(ft.L[1], ft.R[1]) - ft.soleOffset;
+    assert.ok(sole >= ft.groundY - 0.035, `state ${JSON.stringify(st)} falsely sunk: sole=${sole} vs ground=${ft.groundY}`);
+  }
+
+  // Explicit sunken foot IK target (with crouch bodyDrop) AND accidental y < 0 placement are both detected
+  rig.applyState({ y: 0, ground: 0, bodyDrop: -0.15, footL: [-0.15, -0.10, 0] });
+  const ftSink = rig.getFeetWorld();
+  const soleSink = Math.min(ftSink.L[1], ftSink.R[1]) - ftSink.soleOffset;
+  assert.ok(soleSink < ftSink.groundY - 0.035, `sunken IK foot should drop below ground: sole=${soleSink}`);
+
+  rig.applyState({ y: -0.10 });
+  const ftUnder = rig.getFeetWorld();
+  const soleUnder = Math.min(ftUnder.L[1], ftUnder.R[1]) - ftUnder.soleOffset;
+  assert.ok(soleUnder < ftUnder.groundY - 0.035, `actor placed at y < 0 without ground override should flag sink: sole=${soleUnder}`);
+
+  // Projection into 9:16 camera catches subtitle-zone drop and side-edge clip
+  const cam = new THREE.PerspectiveCamera(50, 1080 / 1920, 0.1, 100);
+  cam.position.set(0, 1.5, 5);
+  cam.lookAt(0, 1.4, 0);
+  cam.updateProjectionMatrix();
+  cam.updateMatrixWorld();
+
+  rig.applyState({ x: 0, y: 0, z: 0 });
+  const ndcOk = new THREE.Vector3(...rig.getHeadWorld()).project(cam);
+  assert.ok(Math.abs(ndcOk.x) <= 0.84 && ndcOk.y > -0.48 && ndcOk.y < 0.88);
+
+  rig.applyState({ x: 1.5, y: 0, z: 0 });
+  const ndcEdge = new THREE.Vector3(...rig.getHeadWorld()).project(cam);
+  assert.ok(Math.abs(ndcEdge.x) > 0.84, `expected head near/past right edge: ndc.x=${ndcEdge.x}`);
+  rig.dispose();
+
+  // Verify core.js & render.mjs wire window.auditCameras, framing, footSinks, and AUDIT_STRICT
+  const coreSrc = fs.readFileSync(path.join(rootDir, 'kit', 'engine', 'core.js'), 'utf8');
+  const renderSrc = fs.readFileSync(path.join(rootDir, 'kit', 'tools', 'render.mjs'), 'utf8');
+  for (const needle of ['window.auditCameras', 'Motion.checkCameraCurves', 'rig.getHeadWorld()', 'rig.getFeetWorld()', 'framing, footSinks']) {
+    assert.ok(coreSrc.includes(needle), `core.js missing: ${needle}`);
+  }
+  for (const needle of ['window.auditCameras', 'CAM AUDIT OK', 'CAM AUDIT WARN', 'footSink', 'AUDIT_STRICT']) {
+    assert.ok(renderSrc.includes(needle), `render.mjs missing: ${needle}`);
+  }
 });

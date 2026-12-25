@@ -17,6 +17,13 @@ Copy-Item "$Kit\tools\*.mjs", "$Kit\tools\*.py", "$Kit\tools\*.html", "$Kit\tool
 # Record kit root so render.mjs/package.mjs/thumb.mjs resolve kit/vendor/pbr & kit/channel.json zero-copy.
 [System.IO.File]::WriteAllText((Join-Path $P ".kitroot"), $Kit, [System.Text.UTF8Encoding]::new($false))
 
+# Starter production notes log (do not overwrite if project already has notes)
+$notesSrc = Join-Path $Kit "templates\NOTES.md"
+$notesDst = Join-Path $P "work\NOTES.md"
+if ((Test-Path $notesSrc) -and -not (Test-Path $notesDst)) {
+  Copy-Item $notesSrc $notesDst
+}
+
 # Starter meta.json (do not overwrite if user already customized it)
 $metaDst = Join-Path $P "meta.json"
 if (-not (Test-Path $metaDst)) {

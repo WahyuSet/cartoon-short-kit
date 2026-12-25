@@ -90,6 +90,94 @@ export function pbrMat(set, opts = {}) {
   });
 }
 
+/** Create a luminance-normalized, despeckled stylized PBR material (RicksClips gradoPBR).
+ *  Dampens harsh photo noise (`veta`), preserves texture contrast under tinting (`tinte` + `mezcla`),
+ *  and defaults to object-space metre box projection (`caja: true, metros: 2.2`). */
+const _lumCache = new WeakMap();
+function measureTexLum(tex) {
+  if (!tex || !tex.image || typeof document === 'undefined') return 0.22;
+  if (_lumCache.has(tex)) return _lumCache.get(tex);
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 16;
+    const g = c.getContext('2d');
+    g.drawImage(tex.image, 0, 0, 16, 16);
+    const d = g.getImageData(0, 0, 16, 16).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = Math.pow(d[i] / 255, 2.2), gr = Math.pow(d[i + 1] / 255, 2.2), b = Math.pow(d[i + 2] / 255, 2.2);
+      sum += 0.2126 * r + 0.7152 * gr + 0.0722 * b;
+    }
+    const lum = Math.max(0.04, sum / 256);
+    _lumCache.set(tex, lum);
+    return lum;
+  } catch {
+    return 0.22;
+  }
+}
+
+export function gradoPbrMat(set, opts = {}) {
+  const {
+    metros = 2.2, tinte = null, mezcla = 0.28, satur = 1.18, gana = 1.0,
+    veta = 0.55, norm = 0.42, rough = 0.88, metal = 0.02, env = 0.32,
+    caja = true, rx = 1, ry = 1, side = THREE.FrontSide,
+  } = opts;
+  const texOrRep = (t) => (!t || caja || (rx === 1 && ry === 1)) ? t : cloneRep(t, rx, ry);
+  const m = new THREE.MeshStandardMaterial({
+    map: texOrRep(set.map),
+    normalMap: set.normalMap ? texOrRep(set.normalMap) : null,
+    normalScale: new THREE.Vector2(norm, norm),
+    roughnessMap: set.roughnessMap ? texOrRep(set.roughnessMap) : null,
+    roughness: rough,
+    metalness: metal,
+    envMapIntensity: env,
+    side,
+  });
+  const lumVal = measureTexLum(set.map);
+  const U = {
+    uEsc:   { value: 1 / metros },
+    uTinte: { value: new THREE.Color(tinte || '#ffffff') },
+    uMez:   { value: tinte ? mezcla : 0 },
+    uSat:   { value: satur },
+    uGana:  { value: gana },
+    uLum:   { value: lumVal },
+    uVeta:  { value: veta },
+  };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    if (caja) {
+      sh.vertexShader = 'uniform float uEsc;\n' + sh.vertexShader.replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+        { vec3 an = abs(normal); vec2 q = an.x > an.y && an.x > an.z ? position.zy : (an.y > an.z ? position.xz : position.xy);
+          q *= uEsc;
+          #ifdef USE_MAP
+            vMapUv = q;
+          #endif
+          #ifdef USE_NORMALMAP
+            vNormalMapUv = q;
+          #endif
+          #ifdef USE_ROUGHNESSMAP
+            vRoughnessMapUv = q;
+          #endif
+        }`,
+      );
+    }
+    sh.fragmentShader = 'uniform vec3 uTinte; uniform float uMez, uSat, uGana, uLum, uVeta;\n' + sh.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+      {
+        float l0 = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        diffuseColor.rgb *= mix(uLum / max(l0, 0.025), 1.0, uVeta);
+        float l = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        vec3 k = mix(vec3(l), diffuseColor.rgb, uSat);
+        diffuseColor.rgb = max(mix(k, uTinte * (l / max(uLum, 0.025)), uMez) * uGana, vec3(0.0));
+      }`,
+    );
+  };
+  m.customProgramCacheKey = () => 'gradoPbr_' + (caja ? 'box' : 'uv');
+  return m;
+}
+
 /** Convert any 3D mesh/group (e.g. loaded .glb asset) into RicksClips matte stylized PBR (soft bump, low shine). */
 export function stylizePbr(obj, opts = {}) {
   const maxNorm = opts.maxNorm ?? 0.45;
@@ -169,6 +257,42 @@ export function makePbrEnv(renderer, mood = 'day') {
   domeMat.dispose();
   cardGeo.dispose();
   cardMat.dispose();
+  pmrem.dispose();
+  return rt.texture;
+}
+
+const CLEAN_ENVS = {
+  day:    { top: '#4a8ce0', hor: '#c8e4fb', bot: '#bca688' },
+  golden: { top: '#3c78d0', hor: '#ffe2be', bot: '#c8a682' },
+  night:  { top: '#182b78', hor: '#466cc4', bot: '#24305c' },
+  cave:   { top: '#3c2a1e', hor: '#7d5232', bot: '#3a2a20' },
+};
+
+/** Sun-clamped hemispherical PMREM (zero unshadowed bright keyCard) so DirectionalLight cast shadows stay deep and violet. */
+export function makeCleanPbrEnv(renderer, mood = 'day') {
+  const s = CLEAN_ENVS[mood] || CLEAN_ENVS.day;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  const geo = new THREE.SphereGeometry(20, 32, 16);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      uTop: { value: new THREE.Color(s.top) },
+      uHor: { value: new THREE.Color(s.hor) },
+      uBot: { value: new THREE.Color(s.bot) },
+    },
+    vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform vec3 uTop, uHor, uBot; varying vec3 vP;
+      void main(){
+        float y = vP.y;
+        vec3 c = y > 0.0 ? mix(uHor, uTop, pow(y, 0.55)) : mix(uHor, uBot, pow(-y, 0.65));
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  });
+  envScene.add(new THREE.Mesh(geo, mat));
+  const rt = pmrem.fromScene(envScene, 0.04);
+  geo.dispose();
+  mat.dispose();
   pmrem.dispose();
   return rt.texture;
 }

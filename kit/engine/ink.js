@@ -382,3 +382,137 @@ export function noInkFallback(root) {
     if (card || noDepth || basicCut) o.layers.set(NOINK);
   });
 }
+
+// ---------------- Screen-Clamped Colored Hull Outlines (RicksClips entintar) ----------------
+/** Global base ink colour for entintar() world outlines; synced automatically per mood in core.js. */
+export const WORLD_INK_COLOR = new THREE.Color('#2a160e');
+const _tintaDone = new WeakSet();
+const _resVec = new THREE.Vector2(1080, 1920);
+const _avgTexCache = new Map();
+
+function addSmoothNormalAttr(geo) {
+  if (_tintaDone.has(geo) || !geo?.attributes?.position) return;
+  _tintaDone.add(geo);
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  const p = geo.attributes.position, nn = geo.attributes.normal, N = p.count;
+  const out = new Float32Array(N * 3), buckets = new Map();
+  for (let i = 0; i < N; i++) {
+    const k = `${Math.round(p.getX(i) * 2000)},${Math.round(p.getY(i) * 2000)},${Math.round(p.getZ(i) * 2000)}`;
+    let a = buckets.get(k);
+    if (!a) { a = []; buckets.set(k, a); }
+    a.push(i);
+  }
+  for (const ids of buckets.values()) {
+    let x = 0, y = 0, z = 0;
+    for (const i of ids) { x += nn.getX(i); y += nn.getY(i); z += nn.getZ(i); }
+    const l = Math.hypot(x, y, z) || 1;
+    for (const i of ids) { out[i * 3] = x / l; out[i * 3 + 1] = y / l; out[i * 3 + 2] = z / l; }
+  }
+  geo.setAttribute('nTinta', new THREE.BufferAttribute(out, 3));
+}
+
+const TINTA_VERT = /* glsl */ `attribute vec3 nTinta; uniform float uG, uMin, uMax; uniform vec2 uRes;
+#include <common>
+#include <fog_pars_vertex>
+void main(){
+  vec4 localPos = vec4(position, 1.0);
+  vec3 localN = nTinta;
+  #ifdef USE_INSTANCING
+    localPos = instanceMatrix * localPos;
+    localN = mat3(instanceMatrix) * localN;
+  #endif
+  vec4 mvPosition = modelViewMatrix * localPos;
+  vec3 n = normalize(normalMatrix * localN);
+  gl_Position = projectionMatrix * mvPosition;
+  vec2 d = n.xy; float l = length(d); d = l > 1e-5 ? d / l : vec2(0.0);
+  float k = uRes.y / 1920.0;
+  float px = clamp(uG * projectionMatrix[1][1] * uRes.y * 0.5 / max(gl_Position.w, 1e-3), uMin * k, uMax * k);
+  gl_Position.xy += d * px * 2.0 / uRes * gl_Position.w;
+  #include <fog_vertex>
+}`;
+
+const TINTA_FRAG = /* glsl */ `uniform vec3 uColor;
+#include <common>
+#include <fog_pars_fragment>
+void main(){
+  gl_FragColor = vec4(uColor, 1.0);
+  #include <fog_fragment>
+}`;
+
+function getAvgMatColor(mat) {
+  const c = mat.color ? mat.color.clone() : new THREE.Color(1, 1, 1);
+  const map = mat.map;
+  if (map && map.image && typeof document !== 'undefined') {
+    let avg = _avgTexCache.get(map.uuid);
+    if (avg === undefined) {
+      avg = null;
+      try {
+        const cv = document.createElement('canvas'); cv.width = cv.height = 1;
+        const g = cv.getContext('2d'); g.drawImage(map.image, 0, 0, 1, 1);
+        const d = g.getImageData(0, 0, 1, 1).data;
+        if (d[3] > 8) avg = new THREE.Color().setRGB(d[0] / 255, d[1] / 255, d[2] / 255, THREE.SRGBColorSpace);
+      } catch {}
+      _avgTexCache.set(map.uuid, avg);
+    }
+    if (avg) c.multiply(avg);
+  }
+  return c;
+}
+
+/** Attach screen-pixel-clamped colored BackSide hull outlines to meshes (including InstancedMesh) under `root`.
+ *  `tono` (0..1) blends each outline toward a darkened version of the mesh's own colour. Placed on NOINK to avoid double strokes. */
+export function entintar(root, opts = {}) {
+  const grosor = opts.grosor ?? 0.016;
+  const min = opts.min ?? 2.2;
+  const max = opts.max ?? 5.5;
+  const tono = opts.tono ?? 0.65;
+  const list = [];
+  const walk = (o) => {
+    if (!o || o.userData?.sinTinta || o.userData?.esTinta) return;
+    if (o.isMesh && !o.isSprite) list.push(o);
+    for (const ch of o.children || []) walk(ch);
+  };
+  walk(root);
+  const created = [];
+  for (const me of list) {
+    const mt = Array.isArray(me.material) ? me.material[0] : me.material;
+    if (!mt || mt.transparent || mt.isShaderMaterial || mt.isMeshBasicMaterial || mt.side !== THREE.FrontSide || !me.visible) continue;
+    addSmoothNormalAttr(me.geometry);
+    const osc = getAvgMatColor(mt).convertLinearToSRGB().multiplyScalar(0.32);
+    const darkLin = new THREE.Color().setRGB(osc.r, osc.g, osc.b, THREE.SRGBColorSpace);
+    const colUniform = WORLD_INK_COLOR.clone().lerp(darkLin, tono);
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: TINTA_VERT,
+      fragmentShader: TINTA_FRAG,
+      side: THREE.BackSide,
+      fog: true,
+      uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+        uColor: { value: colUniform },
+        uG: { value: grosor },
+        uMin: { value: min },
+        uMax: { value: max },
+        uRes: { value: _resVec },
+      },
+    });
+    let hull;
+    if (me.isInstancedMesh) {
+      hull = new THREE.InstancedMesh(me.geometry, mat, me.count);
+      hull.instanceMatrix = me.instanceMatrix;
+      hull.frustumCulled = me.frustumCulled;
+    } else {
+      hull = new THREE.Mesh(me.geometry, mat);
+    }
+    hull.userData.esTinta = true;
+    hull.castShadow = false;
+    hull.receiveShadow = false;
+    hull.layers.set(NOINK);
+    hull.onBeforeRender = (r) => {
+      r.getDrawingBufferSize(_resVec);
+      mat.uniforms.uColor.value.copy(WORLD_INK_COLOR).lerp(darkLin, tono);
+    };
+    me.add(hull);
+    created.push(hull);
+  }
+  return created;
+}
