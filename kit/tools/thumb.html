@@ -1,81 +1,164 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
+<title>Cartoon Short Thumbnail Renderer</title>
 <style>
+  @font-face {
+    font-family: 'Lilita One';
+    src: url('/fonts/LilitaOne-Regular.ttf') format('truetype');
+    font-weight: 400 900;
+    font-style: normal;
+  }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0;
     width: 1080px; height: 1920px;
     overflow: hidden;
-    background: #1f1424;
+    background: #18101e;
   }
   #root {
     position: relative;
     width: 1080px; height: 1920px;
     overflow: hidden;
-    background: #1f1424;
+    background: #18101e;
   }
   #bg {
     position: absolute;
     inset: 0;
     width: 1080px; height: 1920px;
     object-fit: cover;
+    display: block;
   }
-  #scrim {
+  /* Soft localized vignette behind the headline band only (preserves clean sky/scene color) */
+  #glow {
     position: absolute;
-    top: 0; left: 0; right: 0;
-    height: 38%;
-    background: linear-gradient(to bottom, rgba(20, 12, 24, 0.74) 0%, rgba(20, 12, 24, 0.36) 62%, rgba(20, 12, 24, 0) 100%);
+    left: -80px; right: -80px;
+    height: 620px;
     pointer-events: none;
+  }
+  #root.layout-top #glow {
+    top: -40px;
+    background: radial-gradient(ellipse 78% 66% at 50% 44%,
+      rgba(16, 10, 22, 0.46) 0%,
+      rgba(16, 10, 22, 0.18) 52%,
+      rgba(16, 10, 22, 0) 100%);
+  }
+  #root.layout-bottom #glow {
+    bottom: 120px;
+    background: radial-gradient(ellipse 84% 70% at 50% 56%,
+      rgba(14, 9, 20, 0.62) 0%,
+      rgba(14, 9, 20, 0.26) 56%,
+      rgba(14, 9, 20, 0) 100%);
   }
   #head {
     position: absolute;
-    top: 118px; left: 44px; right: 44px;
+    left: 0; right: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 14px;
     pointer-events: none;
+    transform-origin: center center;
+  }
+  #root.layout-top #head {
+    top: 108px;
+  }
+  #root.layout-bottom #head {
+    bottom: 278px;
   }
   #badge {
-    font-size: 28px;
-    font-weight: 900;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    background: rgba(31, 20, 36, 0.86);
-    border-radius: 12px;
-    padding: 6px 22px;
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
     display: none;
-  }
-  #lines {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    text-align: center;
-  }
-  .line {
+    font-size: 40px;
     font-weight: 900;
-    line-height: 1.06;
-    white-space: nowrap;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
-    paint-order: stroke fill;
+    padding: 8px 28px;
+    border-radius: 12px;
+    border: 5px solid #18101e;
+    margin-bottom: 14px;
+    line-height: 1.05;
+    box-shadow: 0 7px 0 #18101e, 0 12px 22px rgba(0, 0, 0, 0.45);
+  }
+  #svg-lines {
+    display: block;
+    overflow: visible;
   }
 </style>
 </head>
 <body>
-<div id="root">
-  <img id="bg" alt="" />
-  <div id="scrim"></div>
+<div id="root" class="layout-top">
+  <img id="bg" width="1080" height="1920" alt="" />
+  <div id="glow"></div>
   <div id="head">
     <div id="badge"></div>
-    <div id="lines"></div>
+    <svg id="svg-lines" width="1080" height="400" viewBox="0 0 1080 400" xmlns="http://www.w3.org/2000/svg"></svg>
   </div>
 </div>
 <script>
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function parseSegments(text, defaultAccent) {
+    if (!text.includes('*')) return [{ text, accent: defaultAccent }];
+    const parts = [];
+    const re = /\*([^*]+)\*/g;
+    let last = 0, m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) parts.push({ text: text.slice(last, m.index), accent: false });
+      parts.push({ text: m[1], accent: true });
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) parts.push({ text: text.slice(last), accent: false });
+    return parts;
+  }
+
+  function hexLuma(hex) {
+    const clean = String(hex || '').replace('#', '');
+    if (clean.length !== 6) return 0.8;
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  function makeTextEl(segments, opts) {
+    const t = document.createElementNS(SVG_NS, 'text');
+    t.setAttribute('x', '540');
+    t.setAttribute('y', String(opts.y));
+    t.setAttribute('text-anchor', 'middle');
+    t.setAttribute('dominant-baseline', 'alphabetic');
+    t.setAttribute('font-family', opts.fontFamily);
+    t.setAttribute('font-weight', String(opts.fontWeight));
+    t.setAttribute('font-size', String(opts.fontSize));
+    t.setAttribute('letter-spacing', opts.letterSpacing);
+    t.setAttribute('paint-order', 'stroke fill');
+    t.setAttribute('stroke-linejoin', 'round');
+    t.setAttribute('stroke-linecap', 'round');
+    if (opts.shadowOnly) {
+      t.setAttribute('fill', opts.inkColor);
+      t.setAttribute('stroke', opts.inkColor);
+      t.setAttribute('stroke-width', String(opts.strokeWidth));
+      if (opts.filter) t.setAttribute('filter', opts.filter);
+      t.textContent = segments.map((s) => s.text).join('');
+      return t;
+    }
+    t.setAttribute('stroke', opts.inkColor);
+    t.setAttribute('stroke-width', String(opts.strokeWidth));
+    for (const seg of segments) {
+      const sp = document.createElementNS(SVG_NS, 'tspan');
+      sp.setAttribute('fill', seg.accent ? opts.accentColor : opts.textColor);
+      sp.textContent = seg.text;
+      t.appendChild(sp);
+    }
+    return t;
+  }
+
   window.renderThumb = async (cfg) => {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+
+    const root = document.getElementById('root');
+    const layout = cfg.layout === 'bottom-impact' ? 'bottom' : 'top';
+    root.className = `layout-${layout}`;
+
     const bg = document.getElementById('bg');
     if (cfg.bgUrl) {
       await new Promise((resolve, reject) => {
@@ -84,39 +167,105 @@
         bg.src = cfg.bgUrl;
       });
     }
+
+    const accentColor = cfg.accentColor || '#FFE047';
+    const inkColor = cfg.inkColor || '#18101e';
+    const textColor = cfg.textColor || '#FFFFFF';
+    const fontFamily = cfg.fontFamily || "'Lilita One', 'Montserrat', 'Arial Black', sans-serif";
+    const fontWeight = cfg.fontWeight || 900;
+    const tilt = cfg.tilt ?? -2;
+
+    const head = document.getElementById('head');
+    head.style.transform = tilt ? `rotate(${tilt}deg)` : 'none';
+
     const badge = document.getElementById('badge');
     if (cfg.badge) {
+      const lightFg = hexLuma(accentColor) < 0.48;
       badge.textContent = cfg.badge;
-      badge.style.fontFamily = cfg.fontFamily;
-      badge.style.color = cfg.accentColor;
-      badge.style.border = `4px solid ${cfg.accentColor}`;
-      badge.style.display = 'block';
+      badge.style.fontFamily = fontFamily;
+      badge.style.background = accentColor;
+      badge.style.color = lightFg ? '#FFFFFF' : inkColor;
+      badge.style.textShadow = lightFg ? `0 3px 0 ${inkColor}` : 'none';
+      badge.style.borderColor = inkColor;
+      badge.style.display = 'inline-block';
     } else {
       badge.style.display = 'none';
     }
 
-    const linesEl = document.getElementById('lines');
-    linesEl.innerHTML = '';
-    (cfg.titleLines || []).slice(0, 2).forEach((line, i) => {
-      const isAccent = i + 1 === (cfg.accentLine ?? 2);
-      const fs =
-        line.length > 16
-          ? Math.max(58, Math.floor(1300 / line.length))
-          : line.length > 13
-            ? 82
-            : line.length > 10
-              ? 92
-              : 104;
-      const div = document.createElement('div');
-      div.className = 'line';
-      div.textContent = line;
-      div.style.fontFamily = cfg.fontFamily;
-      div.style.fontSize = fs + 'px';
-      div.style.color = isAccent ? cfg.accentColor : cfg.textColor;
-      div.style.webkitTextStroke = `12px ${cfg.inkColor}`;
-      div.style.textShadow = `0 9px 0 ${cfg.inkColor}, 0 16px 30px rgba(0, 0, 0, 0.65)`;
-      linesEl.appendChild(div);
+    const svg = document.getElementById('svg-lines');
+    svg.innerHTML = `
+      <defs>
+        <filter id="drop" x="-15%" y="-20%" width="130%" height="160%">
+          <feDropShadow dx="0" dy="14" stdDeviation="11" flood-color="#0b0610" flood-opacity="0.56"/>
+        </filter>
+      </defs>
+    `;
+
+    const rawLines = (cfg.titleLines || []).slice(0, 2).map((s) => String(s).trim().toUpperCase()).filter(Boolean);
+    const single = rawLines.length === 1;
+    const heroIdx = single ? 0 : Math.min(rawLines.length - 1, Math.max(0, (cfg.accentLine ?? 2) - 1));
+
+    // Measure actual glyph width in SVG and auto-fit within safe margins
+    const specs = rawLines.map((line, i) => {
+      const isHero = i === heroIdx;
+      const segments = parseSegments(line, isHero);
+      const maxWidth = isHero ? 945 : 860;
+      const targetSize = single ? 174 : isHero ? 156 : 92;
+      const minSize = isHero ? 78 : 54;
+      const letterSpacing = isHero ? '0.015em' : '0.03em';
+
+      const probe = makeTextEl(segments, {
+        y: 200, fontFamily, fontWeight, fontSize: targetSize,
+        letterSpacing, inkColor, accentColor, textColor, strokeWidth: 0,
+      });
+      svg.appendChild(probe);
+      const rawW = probe.getComputedTextLength() || 1;
+      probe.remove();
+
+      let fs = targetSize;
+      if (rawW > maxWidth) fs = Math.max(minSize, Math.floor(targetSize * (maxWidth / rawW)));
+      return { segments, isHero, fs, letterSpacing };
     });
+
+    // Enforce 2-tier visual hierarchy: setup line stays <= 74% of hero punchline size
+    if (specs.length === 2) {
+      const hero = specs[heroIdx];
+      const setup = specs[1 - heroIdx];
+      const cap = Math.floor(hero.fs * 0.74);
+      if (setup.fs > cap) setup.fs = Math.max(54, cap);
+    }
+
+    let cursorY = 14;
+    specs.forEach((sp, idx) => {
+      const strokeW = Math.round(sp.fs * (sp.isHero ? 0.165 : 0.18));
+      const extrudeY = Math.round(sp.fs * (sp.isHero ? 0.08 : 0.085));
+      cursorY += Math.round(sp.fs * (idx === 0 ? 0.88 : 0.96));
+
+      const shadow = makeTextEl(sp.segments, {
+        y: cursorY + extrudeY,
+        fontFamily, fontWeight, fontSize: sp.fs,
+        letterSpacing: sp.letterSpacing,
+        inkColor, accentColor, textColor,
+        strokeWidth: strokeW,
+        shadowOnly: true,
+        filter: 'url(#drop)',
+      });
+      const main = makeTextEl(sp.segments, {
+        y: cursorY,
+        fontFamily, fontWeight, fontSize: sp.fs,
+        letterSpacing: sp.letterSpacing,
+        inkColor, accentColor, textColor,
+        strokeWidth: strokeW,
+        shadowOnly: false,
+      });
+      svg.appendChild(shadow);
+      svg.appendChild(main);
+      cursorY += Math.round(sp.fs * 0.10);
+    });
+
+    const totalH = cursorY + 46;
+    svg.setAttribute('height', String(totalH));
+    svg.setAttribute('viewBox', `0 0 1080 ${totalH}`);
   };
 </script>
 </body>

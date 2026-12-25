@@ -58,7 +58,7 @@ Write tight conversational prose (English or Indonesian), contractions, **7–14
 - Windows PowerShell: `powershell -ExecutionPolicy Bypass -File kit/tools/setup.ps1 shorts/<slug>`
 - Linux/macOS Bash: `bash kit/tools/setup.sh shorts/<slug>`
 
-Copies modular engine (`web/core.js`, `actor3d.js`, `lights.js`, `shade.js`, `cardshade.js`, `ink.js`, `post.js`, `pbr.js`, `gltf.js`, `build.js`, `paint.js`, `motion.js`), vendored Three.js r160 + `GLTFLoader.js`, stripped `toon.ts` → `web/toon.js`, all tools, starter `meta.json`, and writes `.kitroot` so `/pbr/*` (`kit/vendor/pbr/`, 15 CC0 1K packs ~23 MB), `/assets/*` (`kit/vendor/assets/`), and `kit/channel.json` are served **zero-copy** without duplicating textures or `.glb` models per short.
+Copies modular engine (`web/core.js`, `actor3d.js`, `lights.js`, `shade.js`, `cardshade.js`, `ink.js`, `post.js`, `pbr.js`, `gltf.js`, `build.js`, `paint.js`, `motion.js`), vendored Three.js r160 + `GLTFLoader.js`, stripped `toon.ts` → `web/toon.js`, all tools, starter `meta.json`, and writes `.kitroot` so `/pbr/*` (`kit/vendor/pbr/`, 15 CC0 1K packs ~23 MB), `/assets/*` (`kit/vendor/assets/`), `/fonts/*` (`kit/vendor/fonts/`), and `kit/channel.json` are served **zero-copy** without duplicating textures, fonts, or `.glb` models per short.
 - Requirements: Node 22.6+, Python 3 with `numpy`, `Pillow`, `scipy`, `faster-whisper` (optional fallback DP exists), `ffmpeg`/`ffprobe`, Playwright Chromium.
 
 ### 4.1 Timing & Subtitle Alignment
@@ -156,16 +156,34 @@ Author ONLY `web/world.js` (`export async function createWorld(ctx)`) and `web/s
 - Always preserve `out/<Title>_clean.mp4` untouched. Inspect `out/qa_clean/report.md` (0 black, 0 unplanned white, 0 frozen spans ≥ 12 f, 0 unplanned pops).
 
 ### 4.8 Pass 2 — Packaging, Thumbnail, YouTube Metadata + **Checkpoint B (MANDATORY PAUSE)**
-1. Author `meta.json` (`outputName`, `renderMode`, `bgMode: "3d-frame" | "image"`, `heroFrame`, `bgImage`, `titleLines` 1–2 punchy lines, `accentLine`, `badge`, `showSubtitles`, `subtitleStyle: "active-baris" | "punch-1-3" | "punch-pop"`, `showWatermark`, `watermarkText`, `watermarkPosition`).
+1. Author `meta.json` (`outputName`, `renderMode`, `bgMode: "3d-frame" | "image"`, `heroFrame`, `bgImage`, `thumbLayout: "top-impact" | "bottom-impact"`, `titleLines` 1–2 punchy lines / 2–4 words total, `accentLine`, `accentPreset: "curiosity" | "danger" | "tech" | "gold" | "money"`, `badge` default `""`, `showSubtitles`, `subtitleStyle: "active-baris" | "punch-1-3" | "punch-pop"`, `showWatermark`, `watermarkText`, `watermarkPosition`).
 2. Author `YOUTUBE.md` (`## Titles` 3–5 options ≤ 100 chars, `## Description` 2–3 fact-grounded paragraphs with **zero em-dashes `—`**, `## Hashtags` ≥ 3, `## Tags` ≥ 6 comma-separated, `## Pinned Comment`) and validate/export:
    - `node make-youtube.mjs` → `out/youtube.txt`
 3. Generate fast previews before full Pass 2 encode:
-   - Thumbnail 9:16 + 1-second mobile readability check: `node thumb.mjs` → `out/thumbnail.jpg` (1080×1920) + `out/thumbnail_small.jpg` (180×320). (Pass `--bg thumb_bg.png` for external/AI illustration.)
+   - Thumbnail 9:16 + 1-second mobile readability check: `node thumb.mjs` → `out/thumbnail.jpg` (1080×1920) + `out/thumbnail_small.jpg` (180×320). Optional overrides: `--bg thumb_bg.jpg`, `--layout top-impact|bottom-impact`, `--accent curiosity|danger|tech|gold|money|#HEX`. Resolve any `THUMB WARN` printed by `thumb.mjs` before Checkpoint B.
    - Overlay safe-zone stills: `node package.mjs --stills <hook,mid,climax,end>` → `out/pkg_stills/` + `out/pkg_stills/pkg_sheet.jpg` (verify subtitles clear Shorts bottom 440 px & right 170 px UI; watermark subtle at `top: 210px, left: 56px`, hidden if empty).
 4. **Checkpoint B:** Present `out/pkg_stills/pkg_sheet.jpg`, `out/thumbnail.jpg`, `out/thumbnail_small.jpg`, and `out/youtube.txt` to the user and **STOP for approval** (skip only if user opted out).
 5. Full Pass 2 composite + audio mux + final QA:
    - `node package.mjs` → `out/<outputName>_final_2K.mp4` + `out/qa_final/report.md`.
    - Deliver the final packaged MP4, `out/thumbnail.jpg`, and `out/youtube.txt`.
+
+#### 4.8b Thumbnail Design, Copy & Anti-AI Visual Rules
+- **Source Priority (`3d-frame` first, Anti-AI `image` second):**
+  - **Default (`bgMode: "3d-frame"`):** Prefer an actual clean 3D hero frame (`heroFrame` or a custom-framed thumbnail shot rendered from our 3D engine) whenever it clearly shows protagonist/skeptic reaction + hero prop with ~32–35% unobstructed negative space at top (`top-impact`) or bottom (`bottom-impact`). Zero AI mismatch, 100% consistent with the video.
+  - **AI Background (`bgMode: "image"`):** Use only when the ideal thumbnail staging cannot be framed from existing shots, and **strictly lock it to the Anti-AI Raw 3D Engine style below** so it NEVER looks like a generic AI illustration.
+- **Anti-AI Raw 3D Engine Style Lock (MANDATORY when generating `thumb_bg.jpg/png`):**
+  - **Reference-Locked Inputs:** Always pass **3–5 real stills from `stills/a/`** into the image generator: (1) protagonist still, (2) skeptic still, (3) hero prop still, and **(4) 1 real environment/sky/lighting still from the video** so sky tone, clouds, trees, and materials match the actual 3D engine render.
+  - **Exact Bean-Head Anatomy Lock:** Pure flat solid-color cel fills (zero airbrush shading gradients on heads or clothes), pure white oval/egg heads with **NO nose and NO ears**, uniform thick dark-espresso ink outlines (`#2d1f1d`), minimal black dot/oval eyes and crisp mouths, compact capsule torsos wearing the exact costumes/hats from the stills, and thin solid dark stick-figure noodle arms & legs with simple dot hands and bent stick feet (NEVER draw 5-finger human hands, fleshy faces, boots, or Pixar/Disney human proportions).
+  - **Raw 3D Viewport Aesthetic (Anti-AI Look):** Prompt explicitly for *"Raw unedited 3D viewport screenshot from Blender EEVEE / indie Three.js game engine"*: plain crisp daylight (or the scene's actual neutral lighting), sharp directional cast shadows on the ground, simple low-to-mid-poly 3D geometry, flat matte PBR textures matching the stills, strictly `9:16` portrait, **32–35% clean unobstructed negative space** for headline text, and **ZERO text, letters, numbers, arrows, logos, or watermarks** baked into the image.
+  - **BANNED AI-Trigger Prompt Words (never use):** `cinematic poster`, `golden-hour sunset haze`, `painterly`, `digital illustration`, `concept art`, `dramatic sparks/glow`, `bokeh`, `lens flare`, `airbrush`, `masterpiece`, `high-budget`, `vibrant illustration`, `comic sweat-lines/speedlines`. These push models into obvious airbrushed "AI art" output.
+- **Layout & Typography (`thumb.html` + `thumb.mjs`):**
+  - **2 Simple Presets (`thumbLayout`):** `top-impact` (default — headline in upper safe zone `top: 108px`, subtle `-2°` tilt, clean sky without muddy dark scrim) or `bottom-impact` (`bottom: 278px`, safely above Shorts bottom UI — use when tall hats, faces, or towers fill the upper half).
+  - **2-Tier Auto-Fit Hierarchy:** Vendored `Lilita One` (zero-copy via `/fonts/`) with round-joined SVG ink stroke + 3D extrusion. `thumb.html` measures real glyph widths and automatically keeps the setup line `≤ 0.74×` of the hero punchline so the punchline/number ALWAYS dominates at `180×320` mobile scale.
+  - **Color-Coded Mood Accents (`accentPreset`):** `curiosity` (`#FFE047`, default twist/fact), `danger` (`#FF4D5A`, bans/disasters/wars), `tech` (`#4DF0FF`, engineering/physics), `gold` (`#FFD23F`, royalty/history), `money` (`#5BFF8A`, taxes/profit). Wrap a single word in `*...*` for inline accent highlight (e.g. `"KENAPA *13*?!"`).
+  - **Badge Hygiene:** Keep `badge: ""` by default. Only use a short high-impact stamp (`≤ 10–12 chars`, e.g. `"1831"`, `"NYATA!"`) when the year/fact adds real hook value — never generic category labels like `"FAKTA TEKNIK"` or `"SEJARAH"`.
+- **Copywriting & CTR Rules (`titleLines`):**
+  - **2–4 Words Total (< 1 s Mobile Read):** 1–2 lines, `≤ 14 chars` per line, zero em-dashes (`—`), no `??!!` spam.
+  - **Curiosity Gap (Never Duplicate YouTube Title):** Let the visual show the setting/prop and let the text trigger curiosity or contrast (*show, don't repeat* — e.g. Title: *"Kenapa Roda Kereta Sengaja Dibuat Miring?"* → `["RODA KERETA", "MIRING?!"]`; Title: *"Kenapa Tentara Dilarang Berbaris di Jembatan?"* → `["JANGAN PERNAH", "BARIS!"]` with `accentPreset: "danger"`). Always inspect `out/thumbnail_small.jpg` (`180×320`) at Checkpoint B!
 
 ## Measured Look Targets (verified reference)
 - **Ink:** World lines ~5.1 px near (6 m) → ~3.3 px far (90 m) at 1080w (`pxScale = H / 1920`), `#030303`, creases ×0.8 from 35°, depth jumps from 1%, fog-tinted 0.3 far; character cards on `NOINK` carry their own plum ink (`#241726`).

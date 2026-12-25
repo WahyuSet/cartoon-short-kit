@@ -4,7 +4,9 @@
   "watermarkOpacity": 0.52,
   "subtitleStyle": "active-baris",
   "accentColor": "#ffe047",
-  "inkColor": "#1f1424",
+  "inkColor": "#18101e",
   "textColor": "#ffffff",
-  "fontFamily": "\"Montserrat\", \"Segoe UI Black\", \"Arial Black\", \"Trebuchet MS\", sans-serif"
+  "fontFamily": "\"Montserrat\", \"Segoe UI Black\", \"Arial Black\", \"Trebuchet MS\", sans-serif",
+  "thumbFontFamily": "\"Lilita One\", \"Montserrat\", \"Segoe UI Black\", \"Arial Black\", sans-serif",
+  "thumbLayout": "top-impact"
 }
